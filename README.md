@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/in
 What the installer does:
 1. Verifies git and node (>= 22.16) are installed.
 2. Clones and builds this repo into %LOCALAPPDATA%\spannercg-local-win and links the spannercg CLI globally.
-3. Shows a checkbox menu of agents to configure (Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity, Kiro — detected ones pre-checked, Hermes opt-in only). Headless runs take `-Agents claude,codex` / `-Agents all` / `-Agents none`; the default is Antigravity.
+3. Shows a checkbox menu of agents to configure (Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity, Kiro). Nothing is forced: detected agents are only pre-checked (Hermes is opt-in-only), undetected ones stay selectable for manual picks, and every box can be unchecked — a re-run with a box unchecked removes that agent's wiring. Headless runs take `-Agents claude,codex` / `-Agents all` / `-Agents none`; the no-TTY default is the detected set (Antigravity fallback on a fresh machine).
 4. Configures the selected agents with the upstream installer (`spannercg install -t ... -l global -y`); Antigravity additionally gets the `agy` CLI (if missing) and the code-graph plugin.
 5. Re-running with a box unchecked REMOVES that agent's wiring (`spannercg uninstall --keep-cli` + `agy plugin uninstall spannercg`) — sibling servers in shared configs are never touched.
 6. Writes the sqlite machine config to %APPDATA%\spannercg\config.json, and copies the post-checkout / post-commit / pre-push hooks when `-RepoPath` is given.

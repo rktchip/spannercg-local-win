@@ -40,23 +40,54 @@ function C([int]$code, [string]$s) {
   if ($script:VT) { return "$ESC[${code}m$s$ESC[0m" } else { return $s }
 }
 # Shade + box glyphs (0x2588 solid, 0x2593 dark, 0x2592 med, 0x2591 light,
-# 0x2500 horizontal, 0x2714 check, 0x2612 ballot x, 0x2610 ballot empty)
+# 0x250c/0x2510/0x2514/0x2518 box corners, 0x2500 horizontal, 0x2502 vertical,
+# 0x2714 check, 0x2612 ballot x, 0x2610 ballot empty)
 $SOLID = [string][char]0x2588
 $DARK  = [string][char]0x2593
 $MED   = [string][char]0x2592
 $LIGHT = [string][char]0x2591
+$TL = [string][char]0x250C
+$TR = [string][char]0x2510
+$BL = [string][char]0x2514
+$BR = [string][char]0x2518
 $HZ = [string][char]0x2500
+$VT2 = [string][char]0x2502
 $CHECK = [string][char]0x2714
 $BOXX = [string][char]0x2612
 $BOXO = [string][char]0x2610
+
+# 256-color gradient across a string (cyan 51 -> magenta 201 by default).
+function Grad([string]$s, [int]$from = 51, [int]$to = 201) {
+  if (-not $script:VT -or $s.Length -eq 0) { return $s }
+  $out = ""
+  for ($i = 0; $i -lt $s.Length; $i++) {
+    $c = [int]($from + ($to - $from) * $i / [math]::Max(1, $s.Length - 1))
+    $out += "$ESC[38;5;${c}m$($s[$i])"
+  }
+  return $out + "$ESC[0m"
+}
+# Visible length (ANSI stripped) - for padding inside boxes.
+function VisLen([string]$s) { return (($s -replace "$ESC\[[0-9;]*m", "").Length) }
+function PadBox([string]$s, [int]$width) {
+  $pad = $width - (VisLen $s)
+  if ($pad -lt 0) { $pad = 0 }
+  return $s + (" " * $pad)
+}
 
 $TotalSteps = 8
 $BarW = 22
 function Show-Step {
   param([int]$Index, [string]$Label, [string]$Status, [int]$StatusColor = 32)
   $filled = [int][math]::Round($BarW * $Index / $TotalSteps)
-  $bar = ([string]$SOLID * $filled) + ([string]$LIGHT * ($BarW - $filled))
-  $line = "[{0}] {1}/{2}  {3}" -f (C 32 $bar), $Index, $TotalSteps, $Label.PadRight(30)
+  # Gradient-shade fill: solid blocks brighten toward the head of the bar.
+  $bar = ""
+  for ($i = 0; $i -lt $BarW; $i++) {
+    if ($i -lt $filled) {
+      $shade = if ($i -ge $filled - 3) { $SOLID } elseif ($i -ge $filled - 6) { $DARK } else { $MED }
+      $bar += $shade
+    } else { $bar += $LIGHT }
+  }
+  $line = "[{0}] {1}/{2}  {3}" -f (C 36 $bar), $Index, $TotalSteps, $Label.PadRight(30)
   Write-Host ($line + (C $StatusColor $Status))
 }
 function Rule([string]$title) {
@@ -69,15 +100,16 @@ function Rule([string]$title) {
   }
 }
 
-# Banner
+# Banner - boxed, gradient title
 Write-Host ""
-$banner = "S P A N N E R C G   |   L O C A L - W I N"
-$pad = 62 - $banner.Length
-$left = [int][math]::Floor($pad / 2); $right = $pad - $left
-Write-Host ((C 35 ([string]$DARK * $left)) + (C 96 " $banner ") + (C 35 ([string]$DARK * $right)))
-Write-Host (C 36 ("  " + ([string]$MED * 58)))
-Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner")
-Write-Host (C 36 ("  " + ([string]$MED * 58)))
+$bw = 64
+$inner = $bw - 2
+$l1 = "  S P A N N E R C G   |   L O C A L - W I N"
+$l2 = "   node:sqlite code graph - no Docker / no WSL2 / no Spanner"
+Write-Host ((C 35 $TL) + (C 35 ([string]$HZ * $inner)) + (C 35 $TR))
+Write-Host ((C 35 $VT2) + (Grad $l1) + (" " * ([math]::Max(0, $inner - (VisLen $l1)))) + (C 35 $VT2))
+Write-Host ((C 35 $VT2) + (C 37 (PadBox $l2 $inner)) + (C 35 $VT2))
+Write-Host ((C 35 $BL) + (C 35 ([string]$HZ * $inner)) + (C 35 $BR))
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -142,18 +174,21 @@ $targets = @(
   [pscustomobject]@{ Id = "opencode";    Name = "opencode";        Detected = ((Test-Path "$userHome\.config\opencode") -or (Test-Path "$userHome\.opencode") -or [bool](Get-Command opencode -ErrorAction SilentlyContinue)) }
   [pscustomobject]@{ Id = "hermes";      Name = "Hermes Agent";    Detected = ((Test-Path "$userHome\.hermes") -or [bool](Get-Command hermes -ErrorAction SilentlyContinue)); OptIn = $true }
   [pscustomobject]@{ Id = "gemini";      Name = "Gemini CLI";      Detected = ((Test-Path "$userHome\.gemini") -or [bool](Get-Command gemini -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "antigravity"; Name = "Antigravity";     Detected = ((Test-Path "$userHome\.gemini\config") -or (Test-Path "$userHome\.gemini\antigravity") -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")); Always = $true }
+  [pscustomobject]@{ Id = "antigravity"; Name = "Antigravity";     Detected = ((Test-Path "$userHome\.gemini\config") -or (Test-Path "$userHome\.gemini\antigravity") -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")) }
   [pscustomobject]@{ Id = "kiro";        Name = "Kiro";            Detected = ((Test-Path "$userHome\.kiro") -or [bool](Get-Command kiro -ErrorAction SilentlyContinue)) }
 )
 foreach ($t in $targets) { if (-not ($t.PSObject.Properties["OptIn"])) { $t | Add-Member -NotePropertyName OptIn -NotePropertyValue $false } }
-foreach ($t in $targets) { if (-not ($t.PSObject.Properties["Always"])) { $t | Add-Member -NotePropertyName Always -NotePropertyValue $false } }
 
 function Resolve-AgentSelection {
   param([string]$Spec)
   $ids = @($targets | ForEach-Object { $_.Id })
   if ($Spec.Trim() -eq "") {
-    # Non-interactive default: Antigravity only (the historical behavior).
-    return @("antigravity")
+    # Non-interactive default = what the menu would accept on Enter: the
+    # detected set (Hermes stays opt-in). Nothing detected (fresh machine)
+    # falls back to Antigravity - the historical one-command behavior.
+    $detected = @($targets | Where-Object { $_.Detected -and -not $_.OptIn } | ForEach-Object { $_.Id })
+    if ($detected.Count -eq 0) { $detected = @("antigravity") }
+    return $detected
   }
   if ($Spec.Trim().ToLower() -eq "all") { return $ids }
   if ($Spec.Trim().ToLower() -eq "none") { return @() }
@@ -170,7 +205,10 @@ function Show-AgentMenu {
   $n = $targets.Count
   $checked = New-Object "bool[]" $n
   for ($i = 0; $i -lt $n; $i++) {
-    $checked[$i] = ($targets[$i].Always -or ($targets[$i].Detected -and -not $targets[$i].OptIn))
+    # Nothing is forced: pre-checks only mirror detection (Hermes opt-in).
+    # Undetected targets stay toggleable - a manual pick for agents living
+    # at a path detection does not probe (config files are just files).
+    $checked[$i] = ($targets[$i].Detected -and -not $targets[$i].OptIn)
   }
   $cursor = 0
   $top = [Console]::CursorTop
@@ -181,8 +219,14 @@ function Show-AgentMenu {
       $box = if ($checked[$i]) { C 32 $BOXX } else { C 90 $BOXO }
       $mark = if ($i -eq $cursor) { C 33 ">" } else { " " }
       $hint = ""
-      if ($targets[$i].Detected) { $hint = C 90 "(detected)" }
-      if ($targets[$i].OptIn) { $hint = (C 33 "(opt-in)") + $(if ($targets[$i].Detected) { " " + (C 90 "(detected)") } else { "" }) }
+      if ($targets[$i].OptIn) {
+        $hint = C 33 "(opt-in)"
+        if ($targets[$i].Detected) { $hint += " " + (C 90 "(detected)") }
+      } elseif ($targets[$i].Detected) {
+        $hint = C 90 "(detected)"
+      } else {
+        $hint = C 90 "(not detected - selectable)"
+      }
       $line = "  {0} {1} {2,-16} {3}" -f $mark, $box, $targets[$i].Name, $hint
       Write-Host ($line + $EOL)
     }
@@ -247,7 +291,7 @@ if ($selected.Count -gt 0) {
 $deselected = @($targets | ForEach-Object { $_.Id } | Where-Object { $selected -notcontains $_ })
 if ($deselected.Count -gt 0) {
   $deselectList = $deselected -join ","
-  # --keep-cli: this script manages the CLI via npm link — never let the
+  # --keep-cli: this script manages the CLI via npm link - never let the
   # uninstaller prompt for (or remove) the global package. -y: non-interactive.
   spannercg uninstall -t $deselectList -l global --keep-cli -y
   if ($LASTEXITCODE -ne 0) { throw "spannercg uninstall failed (exit $LASTEXITCODE)" }
@@ -284,7 +328,7 @@ if ($selected -contains "antigravity") {
   if ($LASTEXITCODE -ne 0) {
     # Cosmetic on re-runs: the already-installed plugin folder is held open by
     # a running Antigravity, so the in-place replace fails. Old copy stays valid.
-    $pluginNote = "plugin update was skipped (folder locked by a running Antigravity); the installed plugin remains in place"
+    $pluginNote = "plugin update skipped - folder locked; copy kept"
     Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin locked-note" 33
   } else {
     Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin installed"
@@ -345,20 +389,31 @@ $pluginVer = "unknown"
 try { $pluginVer = (Get-Content "$pluginDir\plugin.json" -Raw | ConvertFrom-Json).version } catch { }
 
 Write-Host ""
-Rule "SUMMARY"
-Write-Host ("  {0,-11} {1}" -f (C 36 "node"), $nodeVer)
-Write-Host ("  {0,-11} {1}" -f (C 36 "agy"), (Ver "agy --version"))
-Write-Host ("  {0,-11} {1}  {2}" -f (C 36 "spannercg"), (Ver "spannercg --version"), (C 90 $InstallDir))
+# Boxed summary (width 76 fits the default 80-col console; long paths wrap
+# onto their own indented line).
+$sumLines = @()
+$sumLines += ("  {0,-11} {1}" -f (C 36 "node"), $nodeVer)
+$sumLines += ("  {0,-11} {1}" -f (C 36 "agy"), (Ver "agy --version"))
+$sumLines += ("  {0,-11} {1}  {2}" -f (C 36 "spannercg"), (Ver "spannercg --version"), (C 90 $InstallDir))
 foreach ($t in $targets) {
   $st = $agentStatus[$t.Id]
   $col = 90
   if ($st -eq "installed") { $col = 32 } elseif ($st -eq "removed") { $col = 33 }
   $det = if ($t.Detected) { (C 90 "detected") } else { "" }
-  Write-Host ("  {0,-11} {1}  {2}" -f (C 36 $t.Id), (C $col $st), $det)
+  $sumLines += ("  {0,-11} {1,-10} {2}" -f (C 36 $t.Id), (C $col $st), $det)
 }
-if ($pluginNote) { Write-Host ("  {0,-11} {1}" -f (C 33 "note"), (C 33 $pluginNote)) }
-Write-Host ("  {0,-11} {1}  {2}" -f (C 36 "config"), (C 32 "backend: sqlite"), (C 90 $cfgPath))
-Write-Host ("  {0,-11} {1}" -f (C 36 "data dir"), (C 90 (Join-Path $dataDir "sqlite")))
+if ($pluginNote) { $sumLines += ("  {0,-11} {1}" -f (C 33 "note"), (C 33 $pluginNote)) }
+$sumLines += ("  {0,-11} {1}" -f (C 36 "config"), (C 32 "backend: sqlite"))
+$sumLines += ("  {0,-11} {1}" -f "", (C 90 $cfgPath))
+$sumLines += ("  {0,-11} {1}" -f (C 36 "data dir"), (C 90 (Join-Path $dataDir "sqlite")))
+$bw2 = 76; $in2 = $bw2 - 2
+$titleBar = " SUMMARY "
+$sideL = [int][math]::Floor(($in2 - $titleBar.Length) / 2); $sideR = $in2 - $titleBar.Length - $sideL
+Write-Host ((C 35 $TL) + (C 35 ([string]$HZ * $sideL)) + (C 36 $titleBar) + (C 35 ([string]$HZ * $sideR)) + (C 35 $TR))
+foreach ($l in $sumLines) {
+  Write-Host ((C 35 $VT2) + (PadBox $l $in2) + (C 35 $VT2))
+}
+Write-Host ((C 35 $BL) + (C 35 ([string]$HZ * $in2)) + (C 35 $BR))
 Write-Host ""
 Rule "NEXT"
 Write-Host ("  1. sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app, if selected)"))
