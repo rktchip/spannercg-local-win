@@ -1152,11 +1152,21 @@ program
     let resolved = null;
     try { envCfg = envSp(); } catch { /* ignore invalid env in read-only census */ }
     try { resolved = resolveConnectionProfile(); } catch { /* ignore invalid config in read-only census */ }
+    // The sqlite backend is local by design: resolveConnectionProfile() only
+    // resolves omni/cloud profiles, so without this branch a fully configured
+    // sqlite machine reads as "not configured" here.
+    let sqliteLine: string | null = null;
+    if (!resolved) {
+      try {
+        const { readGlobalConfig } = await import('../setup/global-config');
+        if (readGlobalConfig().backend === 'sqlite') sqliteLine = 'Backend: local sqlite   (machine config from setup)';
+      } catch { /* ignore unreadable config in read-only census */ }
+    }
     const backendLine = envCfg
       ? `Backend: ${formatSpannerBackendLabel(envCfg)} · database ${envCfg.database}   (from environment)`
       : resolved
         ? `Backend: ${formatSpannerBackendLabel(resolved.profile)}   (${resolved.source === 'env' ? 'from environment' : 'machine config from setup'})`
-        : 'Backend: not configured — run `spannercg setup` to create one';
+        : (sqliteLine ?? 'Backend: not configured — run `spannercg setup` to create one');
     console.log(backendLine);
 
     try {
@@ -1443,7 +1453,16 @@ async function indexPreflight(
       info('Repo not bound — building local knowledge only (re-run `spannercg index` in a terminal to bind it, or set SPANNERCG_REGISTRY_REPO_ID).');
     }
   } else {
-    info('No remote backend configured — building local knowledge only (run `spannercg setup` to create one).');
+    // sqlite backend: "local knowledge only" IS the configured backend here,
+    // not a missing-setup state - don't tell the user to run setup again.
+    let sqliteLocal = false;
+    try {
+      const { readGlobalConfig } = await import('../setup/global-config');
+      sqliteLocal = readGlobalConfig().backend === 'sqlite';
+    } catch { /* ignore */ }
+    info(sqliteLocal
+      ? 'Local sqlite backend active — building local knowledge only (no remote sync).'
+      : 'No remote backend configured — building local knowledge only (run `spannercg setup` to create one).');
   }
   const regCfg = resolveRegistryTarget(projectPath);
 
