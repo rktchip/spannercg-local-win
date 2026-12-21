@@ -88,7 +88,9 @@ describe('architecture guards (§5.2.4)', () => {
   it('src/bin/codegraph.ts drop-repo gates createGraph zombie-burn loop on profile.backend === "omni"', () => {
     const cliPath = path.join(SRC_DIR, 'bin', 'codegraph.ts');
     const content = fs.readFileSync(cliPath, 'utf-8');
-    expect(content).toMatch(/createGraph:\s*profile\.backend\s*===\s*['"]omni['"]/);
+    // spannercg-local-win: the sqlite machine backend never reaches the
+    // zombie-burn loop (!isSqlite gate); the omni-only gating is unchanged.
+    expect(content).toMatch(/createGraph:\s*!isSqlite\s*&&\s*\(profile as \{ backend: string \}\)\.backend\s*===\s*['"]omni['"]/);
   });
 
   it('zero :9010, SPANNER_EMULATOR_HOST, or emulator references exist in src/ outside allowlisted files', () => {
@@ -149,9 +151,11 @@ describe('architecture guards (§5.2.4)', () => {
     expect(DEFAULT_OMNI_IMAGE_TAG).toBe('2026.r4-lts.1');
 
     const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf-8');
-    const dedentedReadme = readme.replace(/^ {3}/gm, '');
+    // Normalize CRLF: on Windows the checkout has \r\n while the expected
+    // command is built with \n.
+    const dedentedReadme = readme.replace(/\r\n/g, '\n').replace(/^ {3}/gm, '');
     expect(dedentedReadme).toContain(expectedCmd);
-    expect(readme).toContain(`us-docker.pkg.dev/spanner-omni/images/spanner-omni:${DEFAULT_OMNI_IMAGE_TAG}`);
+    expect(readme.replace(/\r\n/g, '\n')).toContain(`us-docker.pkg.dev/spanner-omni/images/spanner-omni:${DEFAULT_OMNI_IMAGE_TAG}`);
 
     const omniStartSh = fs.readFileSync(path.join(ROOT_DIR, 'scripts', 'ci', 'omni-start.sh'), 'utf-8');
     expect(omniStartSh).toContain('if [ "$ARCH" != "x86_64" ]');

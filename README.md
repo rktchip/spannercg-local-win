@@ -52,3 +52,13 @@ machine use the built-in local backend:
 Everything upstream keeps working as documented (Cloud Spanner and Spanner
 Omni backends included) — `sqlite` is an additional machine backend, selected
 by the machine config, and is never env-pin-able.
+
+## Spanner Omni variant (upstream path, optional)
+
+The upstream shared-graph modes still work if you prefer them
+(`spannercg setup --backend omni` / `--backend cloud`). The local Omni server:
+
+   ```bash
+   docker run -d --name spannercg-omni --network host --cpus=4 -v spannercg-omni:/spanner \
+     us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1 start-single-server
+   ```

@@ -26,6 +26,18 @@ import {
 const cleanups: Array<() => void> = [];
 afterEach(() => { while (cleanups.length) cleanups.pop()!(); });
 
+/**
+ * Isolated config-dir env for the tests below. globalConfigDir() reads
+ * XDG_CONFIG_HOME off win32 and APPDATA on it — so on Windows the isolation
+ * key is APPDATA. Passing only XDG_CONFIG_HOME made these tests read/write
+ * the REAL machine config on Windows.
+ */
+const cfgDirEnv = (dir: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv =>
+  ({
+    ...(process.platform === 'win32' ? { APPDATA: dir } : { XDG_CONFIG_HOME: dir }),
+    ...extra,
+  }) as NodeJS.ProcessEnv;
+
 describe('global config', () => {
   it('resolves the config dir from XDG / APPDATA', () => {
     if (process.platform === 'win32') {
@@ -41,7 +53,7 @@ describe('global config', () => {
   it('round-trips write → read, merging over an existing file', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-gcfg-'));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const env = { XDG_CONFIG_HOME: dir } as NodeJS.ProcessEnv;
+    const env = cfgDirEnv(dir);
 
     const p = writeGlobalConfig({ project: 'p1', instance: 'i1' }, env);
     expect(p).toBe(globalConfigPath(env));
@@ -55,7 +67,7 @@ describe('global config', () => {
   it('missing/corrupt file reads as empty, never throws', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-gcfg-'));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const env = { XDG_CONFIG_HOME: dir } as NodeJS.ProcessEnv;
+    const env = cfgDirEnv(dir);
     expect(readGlobalConfig(env)).toEqual({}); // absent
     fs.mkdirSync(globalConfigDir(env), { recursive: true });
     fs.writeFileSync(globalConfigPath(env), '{ not json');
@@ -65,15 +77,14 @@ describe('global config', () => {
   it('env overrides the file (team-wide default beats the local cache)', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-gcfg-'));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const base = { XDG_CONFIG_HOME: dir } as NodeJS.ProcessEnv;
+    const base = cfgDirEnv(dir);
     writeGlobalConfig({ project: 'file-proj', instance: 'file-inst' }, base);
 
-    const withEnv = {
-      XDG_CONFIG_HOME: dir,
+    const withEnv = cfgDirEnv(dir, {
       SPANNERCG_SPANNER_PROJECT: 'env-proj',
       SPANNERCG_SPANNER_INSTANCE: 'env-inst',
       SPANNERCG_REGISTRY_DATABASE: 'env-reg',
-    } as NodeJS.ProcessEnv;
+    });
     expect(resolveGlobalDefault(withEnv)).toEqual({
       backend: 'cloud',
       project: 'env-proj',
@@ -94,7 +105,7 @@ describe('global config', () => {
   it('writeConnectionProfile clears stale keys when switching cloud <-> omni while preserving registryDatabase', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-gcfg-'));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const env = { XDG_CONFIG_HOME: dir } as NodeJS.ProcessEnv;
+    const env = cfgDirEnv(dir);
 
     writeConnectionProfile(
       { backend: 'cloud', project: 'acme-prod', instance: 'cg-prod-1' },
