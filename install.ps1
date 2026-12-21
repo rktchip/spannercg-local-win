@@ -293,10 +293,29 @@ if ($deselected.Count -gt 0) {
   $deselectList = $deselected -join ","
   # --keep-cli: this script manages the CLI via npm link - never let the
   # uninstaller prompt for (or remove) the global package. -y: non-interactive.
-  spannercg uninstall -t $deselectList -l global --keep-cli -y
+  $deselectOut = (spannercg uninstall -t $deselectList -l global --keep-cli -y | Out-String)
   if ($LASTEXITCODE -ne 0) { throw "spannercg uninstall failed (exit $LASTEXITCODE)" }
-  foreach ($id in $deselected) { $agentStatus[$id] = "removed" }
-  Show-Step 6 "remove deselected agents" "$($deselected.Count) checked out" 33
+  # Per-agent truth from the uninstaller's own report: an agent it found
+  # "not configured" was never installed -> report "skipped", not "removed".
+  $notCfg = @{}
+  foreach ($ln in ($deselectOut -split "`n")) {
+    $clean = ($ln -replace "$ESC\[[0-9;]*m", "") -replace "^[^A-Za-z]+", ""
+    if ($clean -match "not configured") {
+      $nm = ($clean -split ":")[0].Trim()
+      if ($nm) { $notCfg[$nm] = $true }
+    }
+  }
+  $nRemoved = 0
+  foreach ($id in $deselected) {
+    $dn = ($targets | Where-Object Id -eq $id).Name
+    if ($dn -eq "Antigravity") { $dn = "Antigravity IDE" }  # CLI display name
+    if ($notCfg.ContainsKey($dn)) {
+      $agentStatus[$id] = "skipped"
+    } else {
+      $agentStatus[$id] = "removed"; $nRemoved++
+    }
+  }
+  Show-Step 6 "remove deselected agents" "$nRemoved removed, $($deselected.Count - $nRemoved) already clean" 33
 } else {
   Show-Step 6 "remove deselected agents" "nothing to remove" 90
 }
@@ -393,7 +412,12 @@ Write-Host ""
 # onto their own indented line).
 $sumLines = @()
 $sumLines += ("  {0,-11} {1}" -f (C 36 "node"), $nodeVer)
-$sumLines += ("  {0,-11} {1}" -f (C 36 "agy"), (Ver "agy --version"))
+$agyVer = Ver "agy --version"
+# The agy CLI is only relevant when Antigravity is in play: show it then (or
+# whenever it is actually installed) - never a bare "unknown".
+if (($selected -contains "antigravity") -or ($agyVer -ne "unknown")) {
+  $sumLines += ("  {0,-11} {1}" -f (C 36 "agy"), $agyVer)
+}
 $sumLines += ("  {0,-11} {1}  {2}" -f (C 36 "spannercg"), (Ver "spannercg --version"), (C 90 $InstallDir))
 foreach ($t in $targets) {
   $st = $agentStatus[$t.Id]
@@ -416,11 +440,19 @@ foreach ($l in $sumLines) {
 Write-Host ((C 35 $BL) + (C 35 ([string]$HZ * $in2)) + (C 35 $BR))
 Write-Host ""
 Rule "NEXT"
-Write-Host ("  1. sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app, if selected)"))
-Write-Host ("  2. restart the agent(s) you configured so they reload MCP config")
-Write-Host ("  3. per repo:     " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index --store-source"))
-Write-Host ("  4. git hooks:    " + (C 90 '& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath C:\path\to\your-repo'))
-Write-Host ("  5. re-run with a box unchecked to remove that agent's wiring")
+# Numbered dynamically; the agy sign-in line only appears when Antigravity
+# was actually configured (agy is optional otherwise - the MCP wiring in the
+# agent configs is what spannercg needs, not the CLI).
+$nextLines = @()
+if ($selected -contains "antigravity") {
+  $nextLines += ("sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app)"))
+}
+$nextLines += "restart the agent(s) you configured so they reload MCP config"
+$nextLines += ("per repo:     " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index --store-source"))
+$nextLines += ('git hooks:    ' + (C 90 '& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath C:\path\to\your-repo'))
+$nextLines += "re-run with a box unchecked to remove that agent's wiring"
+$n = 1
+foreach ($nl in $nextLines) { Write-Host ("  {0}. {1}" -f $n, $nl); $n++ }
 Write-Host ""
 Write-Host ((C 32 ([string]$CHECK)) + (C 32 " Done - everything is local node:sqlite. No server, no Docker.") )
 Write-Host ""

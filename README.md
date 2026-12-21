@@ -96,6 +96,14 @@ Everything upstream keeps working as documented (Cloud Spanner and Spanner
 Omni backends included) — `sqlite` is an additional machine backend, selected
 by the machine config, and is never env-pin-able.
 
+## Licensing
+
+The sqlite backend is plain MIT-licensed local code: no Spanner Omni
+container, no Google Cloud project — and therefore **no Omni license and no
+expiration prompt, ever**. The optional upstream backends (`--backend omni`
+/ `--backend cloud`) are governed by Google's own terms (Spanner Omni
+editions/licensing, Cloud Spanner ToS); the installer never enables them.
+
 ## Spanner Omni variant (upstream path, optional)
 
 The upstream shared-graph modes still work if you prefer them
