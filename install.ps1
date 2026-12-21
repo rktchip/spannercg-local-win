@@ -200,10 +200,20 @@ function Show-AgentMenu {
     $checked[$i] = ($targets[$i].Detected -and -not $targets[$i].OptIn)
   }
   $cursor = 0
-  $top = [Console]::CursorTop
   Write-Host (C 36 "Select agents to configure" + (C 90 "  (space: toggle, a: all, n: none, enter: OK, esc: cancel)"))
+  # Repaint: the menu paints $n rows under the header; re-renders move up
+  # exactly $n rows. NEVER SetCursorPosition($top+1) with $top captured
+  # before the header printed: when the header lands on the last buffer row
+  # (consoles with BufferHeight == window height) that target equals
+  # BufferHeight and SetCursorPosition throws, aborting the menu into the
+  # silent default. Negative target degrades to appending a fresh copy.
+  $script:menuPainted = $false
   $render = {
-    [Console]::SetCursorPosition(0, $top + 1)
+    if ($script:menuPainted) {
+      $target = [Console]::CursorTop - $n
+      if ($target -ge 0) { [Console]::SetCursorPosition(0, $target) }
+      else { Write-Host "" }
+    }
     for ($i = 0; $i -lt $n; $i++) {
       $box = if ($checked[$i]) { C 32 $BOXX } else { C 90 $BOXO }
       $mark = if ($i -eq $cursor) { C 33 ">" } else { " " }
@@ -219,6 +229,7 @@ function Show-AgentMenu {
       $line = "  {0} {1} {2,-16} {3}" -f $mark, $box, $targets[$i].Name, $hint
       Write-Host ($line + $EOL)
     }
+    $script:menuPainted = $true
   }
   & $render
   while ($true) {
