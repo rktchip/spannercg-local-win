@@ -17,6 +17,16 @@ What the installer does:
 4. Installs the Antigravity code-graph plugin (spannercg/plugin).
 5. Registers spannercg inside %USERPROFILE%\.gemini\config\mcp_config.json using absolute Windows paths without overwriting existing servers (shared by Antigravity App, IDE UI, and agy CLI), and writes the sqlite machine config to %APPDATA%\spannercg\config.json.
 
+### On a fresh PC — what's left for you
+
+- **The desktop UI is NOT installed by the installer.** It installs the `agy`
+  CLI binary only. If the machine doesn't have the Antigravity App or IDE
+  yet, run their desktop installer separately — the plugin and the global
+  `mcp_config.json` entry work across all three surfaces once they exist.
+- **Sign in once** via `agy` (or the desktop app), and **restart Antigravity**
+  if it was already open during installation, so it reloads `mcp_config.json`.
+- **Index your repos** — next section.
+
 ## Index a Repository
 
 ```powershell
@@ -29,8 +39,15 @@ For compiler-verified symbol edges instead of name matching, pass `--scip path\t
 
 ## Auto-Sync on Git Events
 
-`install.ps1 -RepoPath C:\path\to\your-repo` installs all three hook templates
-from `hooks/` into that repo's `.git/hooks/` (LF endings preserved):
+`irm ... | iex` cannot pass script parameters — for hooks, run the installed
+copy directly:
+
+```powershell
+& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath "C:\path\to\your-repo"
+```
+
+That installs all three hook templates from `hooks/` into that repo's
+`.git/hooks/` (LF endings preserved):
 
 - `post-checkout` — branch checkouts (not single-file ones) run `spannercg sync`
 - `post-commit` — every commit runs `spannercg sync`
@@ -51,6 +68,8 @@ machine use the built-in local backend:
   MCP attach/router paths) is `%APPDATA%\spannercg\sqlite\registry.db`.
 - Stored graph paths use forward slashes (path.posix) so keys never carry
   Windows backslashes.
+- `.spannercg/` self-ignores — `init` writes its own `.gitignore` (`*` +
+  `!.gitignore`), so the graph DB, daemon pid, and logs are never tracked.
 - `index`/`sync` build the local graph only — nothing is published anywhere;
   the repo is bound (repoId in spannercg.json) and registered in the local
   registry automatically.
