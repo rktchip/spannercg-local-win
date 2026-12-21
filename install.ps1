@@ -272,8 +272,12 @@ if ($selected.Count -gt 0) {
   $idList = $selected -join ","
   # -y: skip the "Install the spannercg CLI on your PATH?" + location prompts
   # (this script always npm-links the CLI right before; explicit -t/-l win).
-  spannercg install -t $idList -l global -y
+  # Pipe stdout: clack then stays in plain-line mode. Its TUI frame redraws
+  # use relative cursor moves that land on the banner/steps above it in a
+  # real console (the interlacing until its outro finishes).
+  $installOut = spannercg install -t $idList -l global -y | Out-String
   if ($LASTEXITCODE -ne 0) { throw "spannercg install failed (exit $LASTEXITCODE)" }
+  if ($installOut.Trim()) { Write-Host ($installOut.TrimEnd()) }
   foreach ($id in $selected) { $agentStatus[$id] = "installed" }
   Show-Step 5 "install: spannercg install" "$($selected.Count) agent(s)"
 } else {
@@ -443,16 +447,19 @@ Rule "NEXT"
 # Numbered dynamically; the agy sign-in line only appears when Antigravity
 # was actually configured (agy is optional otherwise - the MCP wiring in the
 # agent configs is what spannercg needs, not the CLI).
-$nextLines = @()
+$nextMain = @()
 if ($selected -contains "antigravity") {
-  $nextLines += ("sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app)"))
+  $nextMain += ("sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app)"))
 }
-$nextLines += "restart the agent(s) you configured so they reload MCP config"
-$nextLines += ("per repo:     " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index --store-source"))
-$nextLines += ('git hooks:    ' + (C 90 '& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath C:\path\to\your-repo'))
-$nextLines += "re-run with a box unchecked to remove that agent's wiring"
+$nextMain += "restart the agent(s) you configured so they reload MCP config"
+$nextMain += ("in each project repo:  " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index --store-source"))
+$nextMain += "to remove an agent later: re-run this installer and uncheck its box"
 $n = 1
-foreach ($nl in $nextLines) { Write-Host ("  {0}. {1}" -f $n, $nl); $n++ }
+foreach ($nl in $nextMain) { Write-Host ("  {0}. {1}" -f $n, $nl); $n++ }
+Write-Host ""
+Write-Host ("  " + (C 36 "optional - git hooks:") + (C 90 " auto-refresh the graph on checkout / commit / push"))
+Write-Host ("  " + (C 90 'run:  & "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath C:\path\to\repo'))
+Write-Host ("  " + (C 90 "(copies 3 hooks into that repo's .git\hooks - local only; GitHub is not involved)"))
 Write-Host ""
 Write-Host ((C 32 ([string]$CHECK)) + (C 32 " Done - everything is local node:sqlite. No server, no Docker.") )
 Write-Host ""
