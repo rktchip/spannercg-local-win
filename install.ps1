@@ -90,7 +90,7 @@ $art = if ($script:VT) {
 Write-Host ""
 foreach ($r in ($art -split "`n")) { Write-Host $r }
 Write-Host ""
-Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner   [build 12-21e rktchip]")
+Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner   [build 12-21f rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -197,19 +197,15 @@ function Show-AgentMenu {
     $checked[$i] = $targets[$i].Detected
   }
   $cursor = 0
-  Write-Host (C 36 "Select agents to configure" + (C 90 "  (space: toggle, a: all, n: none, enter: OK, esc: cancel)"))
-  # Repaint: the menu paints $n rows under the header; re-renders move up
-  # exactly $n rows. NEVER SetCursorPosition($top+1) with $top captured
-  # before the header printed: when the header lands on the last buffer row
-  # (consoles with BufferHeight == window height) that target equals
-  # BufferHeight and SetCursorPosition throws, aborting the menu into the
-  # silent default. Negative target degrades to appending a fresh copy.
+  Write-Host (C 36 "Select agents" + (C 90 "  (arrows move, space toggle, a/n all/none, enter OK, esc cancel)"))
+  # Repaint: the render below paints exactly $n rows (the key hints live in
+  # the header, not in the render). Re-renders move up exactly $n rows.
+  # NEVER SetCursorPosition with a stale/undefined $top - that once jumped
+  # the cursor into the banner and interlaced all following output there.
   $script:menuPainted = $false
   $render = {
     if ($script:menuPainted) {
-      # Move up the FULL painted height: n target rows + the hint row.
-      # Moving up only $n drifted one row per keypress into previous output.
-      $target = [Console]::CursorTop - ($n + 1)
+      $target = [Console]::CursorTop - $n
       if ($target -ge 0) { [Console]::SetCursorPosition(0, $target) }
       else { Write-Host "" }
     }
@@ -237,8 +233,8 @@ function Show-AgentMenu {
       "Enter"     {
         $sel = @()
         for ($i = 0; $i -lt $n; $i++) { if ($checked[$i]) { $sel += $targets[$i].Id } }
-        # Move the cursor below the menu before returning.
-        [Console]::SetCursorPosition(0, $top + 1 + $n)
+        # No cursor juggling here: the last render left the cursor directly
+        # below the menu, so subsequent output continues there naturally.
         return $sel
       }
       "Escape"    { throw "Cancelled at the agent menu - nothing was changed." }
