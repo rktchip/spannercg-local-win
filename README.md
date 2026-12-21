@@ -1,8 +1,11 @@
 # spannercg-local-win
 
 Windows-native fork of [cloudspannerecosystem/spannercg](https://github.com/cloudspannerecosystem/spannercg)
-backed by Node's built-in SQLite (node:sqlite + FTS5) instead of Spanner Omni.
-Runs on Windows 10 and Windows 11 with no Docker, no WSL2, and no Linux VM.
+that keeps the **SpannerCG CLI, plugin, and MCP tool names** (spannercg_explore,
+spannercg.json) while storing everything in Node's built-in SQLite
+(node:sqlite + FTS5). At runtime with the default sqlite backend, **no Google
+Cloud Spanner or Spanner Omni server is used** — no Docker, no WSL2, and no
+Linux VM on Windows 10 or Windows 11.
 
 ## One-Command Install
 
@@ -22,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/in
 > **Just pushed and need the latest immediately?** `raw.githubusercontent.com`
 > can serve a CDN-cached copy for a few minutes. Append a dummy query string to
 > force a fresh fetch: `.../main/install.ps1?v=2`. The tagline's build stamp
-> (e.g. `[build 12-21e rktchip]`) shows which version actually ran.
+> (e.g. `[build 12-21g rktchip]`) shows which version actually ran.
 
 What the installer does:
 1. Verifies git and node (>= 22.16) are installed.
@@ -81,6 +84,8 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
 
 ## What "sqlite backend" means here
 
+The `spannercg` name stays across commands, config files, and MCP tools, so
+upstream plugins work unchanged — but storage is 100% local SQLite.
 `spannercg setup --backend sqlite` (written by the installer) makes this
 machine use the built-in local backend:
 
@@ -91,6 +96,7 @@ machine use the built-in local backend:
   Windows backslashes.
 - `.spannercg/` self-ignores — `init` writes its own `.gitignore` (`*` +
   `!.gitignore`), so the graph DB, daemon pid, and logs are never tracked.
+  No manual `.gitignore` edit needed.
 - `index`/`sync` build the local graph only — nothing is published anywhere;
   the repo is bound (repoId in spannercg.json) and registered in the local
   registry automatically.
