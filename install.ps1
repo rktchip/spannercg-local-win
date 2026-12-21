@@ -90,7 +90,7 @@ $art = if ($script:VT) {
 Write-Host ""
 foreach ($r in ($art -split "`n")) { Write-Host $r }
 Write-Host ""
-Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner   [build 12-21c]")
+Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner   [build 12-21d]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
