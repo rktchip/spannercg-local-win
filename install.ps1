@@ -145,29 +145,27 @@ Show-Step 3 "npm ci + build + link" "spannercg linked"
 
 # -- 4 - agent selection (checkbox menu) ------------------------------------------
 # Target table mirrors the upstream installer registry (src/installer/targets).
-# Detection seeds the menu's defaults; Hermes is opt-in only (never
-# pre-checked, even when detected).
+# Detection seeds the menu's defaults; every box is toggleable.
 $userHome = $env:USERPROFILE
 $targets = @(
   [pscustomobject]@{ Id = "claude";      Name = "Claude Code";     Detected = ((Test-Path "$userHome\.claude") -or (Test-Path "$userHome\.claude.json") -or [bool](Get-Command claude -ErrorAction SilentlyContinue)) }
   [pscustomobject]@{ Id = "cursor";      Name = "Cursor";          Detected = ((Test-Path "$userHome\.cursor") -or [bool](Get-Command cursor -ErrorAction SilentlyContinue)) }
   [pscustomobject]@{ Id = "codex";       Name = "Codex CLI";       Detected = ((Test-Path "$userHome\.codex") -or [bool](Get-Command codex -ErrorAction SilentlyContinue)) }
   [pscustomobject]@{ Id = "opencode";    Name = "opencode";        Detected = ((Test-Path "$userHome\.config\opencode") -or (Test-Path "$userHome\.opencode") -or [bool](Get-Command opencode -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "hermes";      Name = "Hermes Agent";    Detected = ((Test-Path "$userHome\.hermes") -or [bool](Get-Command hermes -ErrorAction SilentlyContinue)); OptIn = $true }
+  [pscustomobject]@{ Id = "hermes";      Name = "Hermes Agent";     Detected = ((Test-Path "$userHome\.hermes") -or [bool](Get-Command hermes -ErrorAction SilentlyContinue)) }
   [pscustomobject]@{ Id = "gemini";      Name = "Gemini CLI";      Detected = ((Test-Path "$userHome\.gemini") -or [bool](Get-Command gemini -ErrorAction SilentlyContinue)) }
   [pscustomobject]@{ Id = "antigravity"; Name = "Antigravity";     Detected = ((Test-Path "$userHome\.gemini\config") -or (Test-Path "$userHome\.gemini\antigravity") -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")) }
   [pscustomobject]@{ Id = "kiro";        Name = "Kiro";            Detected = ((Test-Path "$userHome\.kiro") -or [bool](Get-Command kiro -ErrorAction SilentlyContinue)) }
 )
-foreach ($t in $targets) { if (-not ($t.PSObject.Properties["OptIn"])) { $t | Add-Member -NotePropertyName OptIn -NotePropertyValue $false } }
 
 function Resolve-AgentSelection {
   param([string]$Spec)
   $ids = @($targets | ForEach-Object { $_.Id })
   if ($Spec.Trim() -eq "") {
     # Non-interactive default = what the menu would accept on Enter: the
-    # detected set (Hermes stays opt-in). Nothing detected (fresh machine)
-    # falls back to Antigravity - the historical one-command behavior.
-    $detected = @($targets | Where-Object { $_.Detected -and -not $_.OptIn } | ForEach-Object { $_.Id })
+    # detected set. Nothing detected (fresh machine) falls back to
+    # Antigravity - the historical one-command behavior.
+    $detected = @($targets | Where-Object { $_.Detected } | ForEach-Object { $_.Id })
     if ($detected.Count -eq 0) { $detected = @("antigravity") }
     return $detected
   }
@@ -194,10 +192,9 @@ function Show-AgentMenu {
   $n = $targets.Count
   $checked = New-Object "bool[]" $n
   for ($i = 0; $i -lt $n; $i++) {
-    # Nothing is forced: pre-checks only mirror detection (Hermes opt-in).
-    # Undetected targets stay toggleable - a manual pick for agents living
-    # at a path detection does not probe (config files are just files).
-    $checked[$i] = ($targets[$i].Detected -and -not $targets[$i].OptIn)
+    # Pre-checks only mirror detection; every box is toggleable, detected or
+    # not (a manual pick for agents at paths detection does not probe).
+    $checked[$i] = $targets[$i].Detected
   }
   $cursor = 0
   Write-Host (C 36 "Select agents to configure" + (C 90 "  (space: toggle, a: all, n: none, enter: OK, esc: cancel)"))
@@ -218,14 +215,8 @@ function Show-AgentMenu {
       $box = if ($checked[$i]) { C 32 $BOXX } else { C 90 $BOXO }
       $mark = if ($i -eq $cursor) { C 33 ">" } else { " " }
       $hint = ""
-      if ($targets[$i].OptIn) {
-        $hint = C 33 "(opt-in)"
-        if ($targets[$i].Detected) { $hint += " " + (C 90 "(detected)") }
-      } elseif ($targets[$i].Detected) {
-        $hint = C 90 "(detected)"
-      } else {
-        $hint = C 90 "(not detected - selectable)"
-      }
+      if ($targets[$i].Detected) { $hint = C 90 "(detected)" }
+      else { $hint = C 90 "(not detected - selectable)" }
       $line = "  {0} {1} {2,-16} {3}" -f $mark, $box, $targets[$i].Name, $hint
       Write-Host ($line + $EOL)
     }
