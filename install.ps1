@@ -202,6 +202,12 @@ function Show-AgentMenu {
   # Returns the selected ids. Interactive checkbox list (ReadKey) when stdin
   # is a real console; otherwise the -Agents spec / default is used by the
   # caller (this function is only invoked on a TTY).
+  #
+  # Drain the console input buffer first: the buffer is per-terminal-session,
+  # not per-process, so Enter/space typed during the previous run (or while
+  # this one builds) would otherwise be swallowed here and auto-confirm the
+  # menu before the user ever sees it.
+  while ([Console]::KeyAvailable) { [Console]::ReadKey($true) | Out-Null }
   $n = $targets.Count
   $checked = New-Object "bool[]" $n
   for ($i = 0; $i -lt $n; $i++) {
