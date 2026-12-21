@@ -90,7 +90,7 @@ $art = if ($script:VT) {
 Write-Host ""
 foreach ($r in ($art -split "`n")) { Write-Host $r }
 Write-Host ""
-Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner   [build 12-21d]")
+Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner   [build 12-21e rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -207,7 +207,9 @@ function Show-AgentMenu {
   $script:menuPainted = $false
   $render = {
     if ($script:menuPainted) {
-      $target = [Console]::CursorTop - $n
+      # Move up the FULL painted height: n target rows + the hint row.
+      # Moving up only $n drifted one row per keypress into previous output.
+      $target = [Console]::CursorTop - ($n + 1)
       if ($target -ge 0) { [Console]::SetCursorPosition(0, $target) }
       else { Write-Host "" }
     }
