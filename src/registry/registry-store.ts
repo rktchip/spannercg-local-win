@@ -40,8 +40,8 @@ import {
 } from '../db/spanner-client';
 import {
   toConnectionProfile,
-  type SpannerBackendKind,
   type SpannerConnectionProfile,
+  type SpannerCoordsLike,
 } from '../db/connection-profile';
 import {
   chunkByBudget,
@@ -52,6 +52,8 @@ import {
   runBatchWriteChunkWithRetry,
   type GroupTargetMeta,
 } from '../db/batch-budget';
+import type { MachineBackendKind } from '../db/connection-profile';
+import type { LocalRegistryStore } from './local-registry';
 
 /**
  * Sentinel `registry_files.fingerprint` written before flushing split data
@@ -90,13 +92,21 @@ export function resolveRegistryMaxGroupMods(env: NodeJS.ProcessEnv = process.env
 }
 
 export interface RegistryConfig {
-  backend: SpannerBackendKind;
+  /** `sqlite` selects the local-backend registry (spannercg-local-win);
+   *  `cloud`/`omni` are the Spanner shared-instance kinds. */
+  backend: MachineBackendKind;
   gcpProjectId?: string;
   instance: string;
   /** Default follows the design convention. */
   database?: string;
   endpoint?: string;
+  /** Local sqlite backend only: data directory holding registry.db. */
+  dbDir?: string;
 }
+
+/** Either registry implementation — `RegistryStore.open` stays Spanner-only;
+ *  backend-aware callers go through {@link openRegistry}. */
+export type AnyRegistryStore = RegistryStore | LocalRegistryStore;
 
 export interface RegistryFileBundle {
   path: string;
@@ -213,8 +223,12 @@ export class RegistryStore {
   }
 
   static open(cfg: RegistryConfig): RegistryStore {
+    if (cfg.backend === 'sqlite') {
+      // Spanner-only entry point — backend-aware callers use openRegistry().
+      throw new Error('RegistryStore.open is Spanner-only; use openRegistry() for backend-aware opens.');
+    }
     const mod = loadSpannerModule();
-    const profile = toConnectionProfile(cfg);
+    const profile = toConnectionProfile(cfg as SpannerCoordsLike);
     const client = createSpannerClient(profile, { mod });
     const db = client.instance(profile.instance).database(cfg.database ?? REGISTRY_DEFAULT_DATABASE);
     return new RegistryStore(mod, client, db, profile);
@@ -222,8 +236,11 @@ export class RegistryStore {
 
   /** Create the registry database (schema included) and open a store on it. */
   static async create(cfg: RegistryConfig): Promise<RegistryStore> {
+    if (cfg.backend === 'sqlite') {
+      throw new Error('RegistryStore.create is Spanner-only; the local sqlite registry creates its schema on open.');
+    }
     const mod = loadSpannerModule();
-    const profile = toConnectionProfile(cfg);
+    const profile = toConnectionProfile(cfg as SpannerCoordsLike);
     const client = createSpannerClient(profile, { mod });
     const db = client.instance(profile.instance).database(cfg.database ?? REGISTRY_DEFAULT_DATABASE);
     await ensureProfileHealthy(profile);
@@ -716,4 +733,18 @@ export class RegistryStore {
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, chunks.length) }, () => worker()));
   }
+}
+
+/**
+ * Backend-aware registry open — the single entry point every caller that may
+ * see a `sqlite` machine config goes through. `sqlite` coordinates resolve to
+ * the local node:sqlite registry (created on first open); `cloud`/`omni`
+ * delegate to {@link RegistryStore.open}.
+ */
+export async function openRegistry(cfg: RegistryConfig): Promise<AnyRegistryStore> {
+  if (cfg.backend === 'sqlite') {
+    const { LocalRegistryStore, resolveSqliteDbDir } = await import('./local-registry');
+    return LocalRegistryStore.open(resolveSqliteDbDir(cfg.dbDir));
+  }
+  return RegistryStore.open(cfg);
 }

@@ -22,7 +22,8 @@
  * in depth, not just prompt-layer politeness.
  */
 
-import { RegistryStore } from './registry-store';
+import * as fs from 'fs';
+import type { AnyRegistryStore } from './registry-store';
 import { SpannerStore } from '../db/spanner-store';
 import type { SpannerBackendConfig } from '../db/spanner-config';
 import { removeConfigKeys } from '../project-config';
@@ -48,7 +49,7 @@ export interface DropPlan {
 }
 
 export async function planDropRepo(
-  reg: RegistryStore,
+  reg: AnyRegistryStore,
   repoId: string,
   opts?: { localGraphDatabase?: string | null; nowMs?: number }
 ): Promise<DropPlan> {
@@ -81,7 +82,10 @@ export interface DropResult {
 }
 
 export async function executeDropRepo(deps: {
-  reg: RegistryStore;
+  reg: AnyRegistryStore;
+  /** Backend kind from the resolved registry coordinates. `sqlite` drops the
+   *  graph by deleting its local file — no SpannerStore is opened. */
+  backendKind?: string;
   /** Opens the graph store for the plan's database; injected so tests fake it. */
   openGraph: (database: string) => Promise<SpannerStore>;
   /** CREATES the graph database — used only to verify the drop actually
@@ -124,7 +128,24 @@ export async function executeDropRepo(deps: {
   // 2 · Graph database — wholesale. NOT_FOUND is a normal branch (a killed
   //     earlier drop, or a repo that never finished its first push).
   let graphDatabase: DropResult['graphDatabase'] = 'skipped';
-  if (plan.graphDatabase) {
+  if (plan.graphDatabase && deps.backendKind === 'sqlite') {
+    // The local sqlite backend: the "graph database" is a file (stored
+    // path.posix-normalized) — delete it and its WAL sidecars. No zombie-burn
+    // loop: a filesystem delete is durable by definition.
+    const { fromStoredGraphPath } = await import('./local-registry');
+    const file = fromStoredGraphPath(plan.graphDatabase);
+    if (fs.existsSync(file)) {
+      fs.rmSync(file, { force: true });
+      for (const suffix of ['-wal', '-shm']) {
+        try { fs.rmSync(file + suffix, { force: true }); } catch { /* sidecars are harmless */ }
+      }
+      graphDatabase = 'dropped';
+      onProgress?.('graph', `database ${plan.graphDatabase} dropped`);
+    } else {
+      graphDatabase = 'not-found';
+      onProgress?.('graph', `database ${plan.graphDatabase} already gone`);
+    }
+  } else if (plan.graphDatabase) {
     const store = await deps.openGraph(plan.graphDatabase);
     try {
       await store.dropDatabase();

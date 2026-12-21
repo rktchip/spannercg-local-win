@@ -160,7 +160,7 @@ export function defaultSpannerDatabaseId(repoId: string): string {
 
 /** Registry coordinates + repo identity for the write path. */
 export interface RegistryBackendConfig {
-  backend: SpannerBackendKind;
+  backend: SpannerBackendKind | 'sqlite';
   gcpProjectId?: string;
   instance: string;
   database?: string;

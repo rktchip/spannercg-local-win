@@ -18,6 +18,21 @@ import { globalConfigPath } from '../setup/global-config';
 
 export type SpannerBackendKind = 'cloud' | 'omni';
 
+/** Machine-config backend kinds. `sqlite` is the spannercg-local-win
+ *  single-machine backend: the registry and every graph database are local
+ *  node:sqlite files, no Spanner (cloud or Omni) involved. It is NOT a
+ *  SpannerConnectionProfile — `resolveConnectionProfile` returns null for it
+ *  so every Spanner code path degrades to "not configured". */
+export type MachineBackendKind = SpannerBackendKind | 'sqlite';
+
+/** The attach config for a repo served by the local sqlite backend: its graph
+ *  database is a local file path (stored path.posix-normalized). */
+export interface SqliteGraphConfig {
+  readonly backend: 'sqlite';
+  /** Local graph DB path (forward slashes — see local-registry.ts). */
+  readonly database: string;
+}
+
 export type SpannerConnectionProfile =
   | {
       readonly backend: 'cloud';
@@ -323,6 +338,13 @@ export function resolveConnectionProfile(
   const rawInstance = typeof rawObj.instance === 'string' ? rawObj.instance.trim() : undefined;
   const fileRegistryDb = typeof rawObj.registryDatabase === 'string' ? rawObj.registryDatabase.trim() : undefined;
 
+  // The local sqlite machine backend is NOT a Spanner connection profile —
+  // every Spanner path treats it as "no backend configured". Its registry and
+  // graph routing resolve separately via resolveSqliteBackend().
+  if (rawBackend === 'sqlite') {
+    return null;
+  }
+
   if (!rawBackend && !rawEndpoint && !rawProject && !rawInstance) {
     return null;
   }
@@ -382,7 +404,7 @@ export function resolveConnectionProfile(
 }
 
 export interface SpannerCoordsLike {
-  backend?: SpannerBackendKind | null;
+  backend?: MachineBackendKind | null;
   gcpProjectId?: string | null;
   project?: string | null;
   instance?: string | null;
@@ -395,7 +417,7 @@ export interface SpannerCoordsLike {
  * `endpoint` alone (an `endpoint` without `backend: 'omni'` throws `SpannerConfigError`).
  */
 export function toConnectionProfile(cfg: SpannerCoordsLike): SpannerConnectionProfile {
-  const backend: SpannerBackendKind = cfg.backend ?? 'cloud';
+  const backend: MachineBackendKind = cfg.backend ?? 'cloud';
   if (backend !== 'cloud' && backend !== 'omni') {
     throw new SpannerConfigError(`Invalid Spanner backend "${String(backend)}": expected "cloud" or "omni".`);
   }
@@ -465,6 +487,43 @@ export function fromConnectionProfile(
 }
 
 /**
+ * Narrow whether a coordinate/config object targets the local sqlite machine
+ * backend (spannercg-local-win). Requires explicit `backend === 'sqlite'`.
+ */
+export function isSqliteConfig(cfg: SpannerCoordsLike | null | undefined): boolean {
+  return Boolean(cfg && (cfg.backend as string | null | undefined) === 'sqlite');
+}
+
+/**
+ * The local sqlite machine backend (spannercg-local-win), resolved from the
+ * machine config ONLY — it is never env-pin-able (no Spanner coordinates are
+ * involved). Null when this machine is not configured for the sqlite backend.
+ * `dbDir` is the resolved data directory (config value, else the platform
+ * default — see local-registry.ts defaultSqliteDbDir).
+ */
+export function resolveSqliteBackend(
+  env: NodeJS.ProcessEnv = process.env
+): { dbDir: string | undefined } | null {
+  const cfgPath = globalConfigPath(env);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(cfgPath, 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.backend !== 'string' || obj.backend.trim() !== 'sqlite') return null;
+    const dbDir = typeof obj.dbDir === 'string' && obj.dbDir.trim() ? obj.dbDir.trim() : undefined;
+    return { dbDir };
+  } catch {
+    return null; // corrupt config — treated as unconfigured, as everywhere else
+  }
+}
+
+/**
  * Narrow whether a coordinate/config object targets local Spanner Omni.
  * Requires explicit `backend === 'omni'`.
  */
@@ -491,6 +550,9 @@ export function formatSpannerBackendLabel(
     return opts?.bareInstance ? profile.instance : `instance ${profile.instance}`;
   } catch {
     const raw = cfgOrProfile as SpannerCoordsLike;
+    if ((raw.backend as string | null | undefined) === 'sqlite') {
+      return 'sqlite (local)';
+    }
     if (raw.backend === 'omni' || raw.endpoint) {
       return `omni @ ${raw.endpoint || DEFAULT_OMNI_ENDPOINT}`;
     }

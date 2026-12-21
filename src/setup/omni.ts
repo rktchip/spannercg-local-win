@@ -56,10 +56,12 @@ export interface SetupCliFlags {
   registryDb?: string;
   reconfigure?: boolean;
   provision?: boolean;
+  /** Local sqlite backend data directory (`--backend sqlite` only). */
+  dbDir?: string;
 }
 
 export type SetupFlagValidation =
-  | { ok: true; mode?: 'connect' | 'provision' | 'omni' }
+  | { ok: true; mode?: 'connect' | 'provision' | 'omni' | 'sqlite' }
   | { ok: false; error: string };
 
 /**
@@ -68,16 +70,28 @@ export type SetupFlagValidation =
  */
 export function validateSetupFlags(flags: SetupCliFlags): SetupFlagValidation {
   const backend = flags.backend?.trim().toLowerCase();
-  if (backend !== undefined && backend !== '' && backend !== 'cloud' && backend !== 'omni') {
+  if (backend !== undefined && backend !== '' && backend !== 'cloud' && backend !== 'omni' && backend !== 'sqlite') {
     return {
       ok: false,
-      error: `Invalid --backend="${flags.backend}". Expected "cloud" or "omni".`,
+      error: `Invalid --backend="${flags.backend}". Expected "cloud", "omni", or "sqlite".`,
     };
   }
   const hasCloudFlags = Boolean(
     flags.project?.trim() || flags.instance?.trim() || flags.provision
   );
   const hasEndpoint = Boolean(flags.endpoint?.trim());
+
+  if (backend === 'sqlite') {
+    if (hasCloudFlags || hasEndpoint || flags.registryDb?.trim()) {
+      return {
+        ok: false,
+        error:
+          'Cannot combine --backend sqlite with Spanner flags (--project, --instance, --endpoint, --provision, --registry-db). ' +
+          'The local sqlite backend uses a local data directory only (--db-dir).',
+      };
+    }
+    return { ok: true, mode: 'sqlite' };
+  }
 
   if (backend === 'omni' && hasCloudFlags) {
     return {

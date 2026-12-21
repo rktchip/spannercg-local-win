@@ -670,6 +670,51 @@ async function resolveNoLocalState(
   return shouldDefaultNoLocalState(projectPath);
 }
 
+/**
+ * Local sqlite backend (spannercg-local-win): after a successful index/sync,
+ * record the repo in the LOCAL registry so `repos`, `status`, `drop-repo`,
+ * and the MCP attach/router paths can find its graph. The graph database is
+ * the repo's own `.spannercg/spannercg.db`, stored as a path.posix-normalized
+ * path. No-op on any other backend (and best-effort everywhere — a registry
+ * touch never fails an index/sync that already succeeded).
+ */
+async function registerSqliteRepo(projectPath: string): Promise<void> {
+  try {
+    const { resolveSqliteBackend } = await import('../db/connection-profile');
+    const sqlite = resolveSqliteBackend();
+    if (!sqlite) return;
+    const { readCommittedRepoId, gitOriginSlug } = await import('../db/attach-resolver');
+    const repoId = process.env.SPANNERCG_REGISTRY_REPO_ID ?? readCommittedRepoId(projectPath) ?? gitOriginSlug(projectPath);
+    if (!repoId) return; // unbound — index built local knowledge only
+    const { openRegistry } = await import('../registry/registry-store');
+    const { toStoredGraphPath } = await import('../registry/local-registry');
+    const { getDatabasePath } = await import('../db/index');
+    const reg = await openRegistry({ backend: 'sqlite', instance: 'local', ...(sqlite.dbDir ? { dbDir: sqlite.dbDir } : {}) });
+    try {
+      const graphDatabase = toStoredGraphPath(getDatabasePath(projectPath));
+      await reg.ensureRepo(repoId, { graphDatabase });
+      // Languages for the repos/status listings — distinct languages across
+      // the indexed files (best-effort; the graph DB is open for reading).
+      let languages: string[] | null = null;
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { DatabaseSync } = require('node:sqlite');
+        const raw = new DatabaseSync(getDatabasePath(projectPath), { readOnly: true });
+        try {
+          const rows = raw.prepare('SELECT DISTINCT language FROM files ORDER BY language').all() as Array<{ language: string }>;
+          languages = rows.map((r) => r.language).filter(Boolean);
+        } finally {
+          try { raw.close(); } catch { /* best effort */ }
+        }
+      } catch { /* vocab is advisory */ }
+      const local = reg as import('../registry/local-registry').LocalRegistryStore;
+      if (typeof local.touchRepo === 'function') await local.touchRepo(repoId, { languages });
+    } finally {
+      await reg.close().catch(() => undefined);
+    }
+  } catch { /* registry touch is best-effort — never fail index/sync over it */ }
+}
+
 async function pushToSpannerIfConfigured(
   clack: typeof import('@clack/prompts'),
   cg: { hasSpannerBackend(): boolean; isAttached(): boolean; pushToSpanner(o?: { noScip?: boolean; storeSource?: boolean }): Promise<{ filesPushed: number; filesDeleted: number; unchanged: number; edgesRestored: number; registry?: { filesPushed: number; filesRemoved: number; defRows: number; refRows: number; unchanged: number } }> },
@@ -838,6 +883,43 @@ program
   });
 
 /**
+ * Local SQLite backend setup (spannercg-local-win): no server, no Docker, no
+ * Spanner — the registry and every graph database are local node:sqlite files
+ * under the data directory. Writes `backend: "sqlite"` + `dbDir` to the
+ * machine config; installs no agent integrations (run `spannercg install`
+ * separately if you want them).
+ */
+async function runSqliteSetup(prompt: SetupPrompter, dbDirFlag?: string): Promise<void> {
+  const { LocalRegistryStore, defaultSqliteDbDir } = await import('../registry/local-registry');
+  const { writeGlobalConfig } = await import('../setup/global-config');
+
+  prompt.intro('Setting up the local SQLite backend');
+  let dbDir = dbDirFlag?.trim() ? path.resolve(dbDirFlag.trim()) : defaultSqliteDbDir();
+  if (!dbDirFlag?.trim() && process.stdin.isTTY) {
+    const picked = await prompt.text({ message: 'Data directory', initialValue: dbDir });
+    if (picked === SETUP_CANCEL) {
+      prompt.outro('Cancelled — nothing changed.');
+      return;
+    }
+    dbDir = path.resolve(String(picked));
+  }
+  await prompt.task(`Creating the local registry in ${dbDir}`, async () => {
+    const store = LocalRegistryStore.open(dbDir);
+    await store.close();
+  });
+  const cfgPath = writeGlobalConfig({ backend: 'sqlite', dbDir });
+  prompt.note(
+    `config:   ${cfgPath}\n` +
+    `data dir: ${dbDir}\n\n` +
+    'Next, in each repo you want indexed:\n' +
+    '  spannercg census\n' +
+    '  spannercg index --store-source',
+    'Local SQLite backend ready'
+  );
+  prompt.outro('Done — everything is local node:sqlite. No server, no Docker.');
+}
+
+/**
  * spannercg setup — L0 platform onboarding wizard (project → Enterprise
  * Spanner instance → cached coordinates) or local Spanner Omni setup.
  * Creates no repo and indexes nothing.
@@ -852,6 +934,7 @@ program
   .option('--instance <id>', 'Google Cloud Spanner instance id (for --backend cloud)')
   .option('--registry-db <name>', 'Catalog database name (default: codegraph-registry)')
   .option('--provision', 'Create or verify a Google Cloud Spanner Enterprise instance')
+  .option('--db-dir <dir>', 'Local sqlite backend data directory (for --backend sqlite)')
   .action(async (opts: {
     reconfigure?: boolean;
     backend?: string;
@@ -860,6 +943,7 @@ program
     instance?: string;
     registryDb?: string;
     provision?: boolean;
+    dbDir?: string;
   }) => {
     const { validateSetupFlags, runOmniSetup } = await import('../setup/omni');
     const validated = validateSetupFlags(opts);
@@ -903,20 +987,27 @@ program
 
     let mode = validated.mode;
     if (!mode) {
-      // Three audiences, one command:
+      // Four audiences, one command:
       //  - connect:   engineer connecting to an existing shared Cloud Spanner instance
       //  - provision: platform team creating/verifying a Cloud Spanner Enterprise instance
       //  - omni:      developer running local Spanner Omni in Docker on this machine
+      //  - sqlite:    single-machine local backend — node:sqlite files, no server
       const picked = await clack.select({
         message: 'What do you want to do?',
         options: [
           { value: 'connect', label: 'Connect this machine to my team’s shared instance', hint: 'engineer — read the shared graphs, no provisioning' },
           { value: 'provision', label: 'Provision or manage the shared instance', hint: 'platform team — create/verify the Spanner instance' },
           { value: 'omni', label: 'Use local Spanner Omni (Docker on this machine)', hint: 'single-machine local Spanner — no GCP project or ADC needed' },
+          { value: 'sqlite', label: 'Use the built-in local SQLite store (no server)', hint: 'single machine — node:sqlite, no Docker, no Spanner' },
         ],
       });
       if (clack.isCancel(picked)) return;
-      mode = picked as 'connect' | 'provision' | 'omni';
+      mode = picked as 'connect' | 'provision' | 'omni' | 'sqlite';
+    }
+
+    if (mode === 'sqlite') {
+      await runSqliteSetup(prompt, opts.dbDir);
+      return;
     }
 
     if (mode === 'omni') {
@@ -1196,17 +1287,26 @@ program
         clack.outro('');
         return;
       }
-      const profile = toConnectionProfile(coords);
-      clack.log.info(`Backend: ${formatSpannerBackendLabel(profile)}`);
+      const isSqlite = coords.backend === 'sqlite';
+      const profile = isSqlite ? null : toConnectionProfile(coords);
+      clack.log.info(`Backend: ${isSqlite ? 'sqlite (local)' : formatSpannerBackendLabel(profile as never)}`);
 
-      const reg = await RegistryStore.openOrCreate({ ...fromConnectionProfile(profile), database: coords.database });
+      const { openRegistry } = await import('../registry/registry-store');
+      const reg = isSqlite
+        ? await openRegistry(coords)
+        : await RegistryStore.openOrCreate({ ...fromConnectionProfile(profile as never), database: coords.database });
       try {
         const s = clack.spinner();
         s.start('Reading what this repo holds…');
         const plan = await planDropRepo(reg, repoId, {
-          // Fallback when the registry has no row: the derived default name,
-          // so an orphaned graph database can still be dropped.
-          localGraphDatabase: defaultSpannerDatabaseId(repoId),
+          // Fallback when the registry has no row: the derived default name
+          // (Spanner), or this checkout's own graph DB (local sqlite) — so an
+          // orphaned graph database can still be dropped.
+          localGraphDatabase: isSqlite
+            ? (await import('../registry/local-registry')).toStoredGraphPath(
+                (await import('../db/index')).getDatabasePath(projectPath)
+              )
+            : defaultSpannerDatabaseId(repoId),
         });
         s.stop('Plan ready');
 
@@ -1251,14 +1351,17 @@ program
 
         const result = await executeDropRepo({
           reg,
-          openGraph: graphOpener({ ...fromConnectionProfile(profile), database: 'placeholder' }),
+          backendKind: coords.backend,
+          openGraph: isSqlite
+            ? async () => { throw new Error('unreachable: sqlite drops delete the graph file directly'); }
+            : graphOpener({ ...fromConnectionProfile(profile as never), database: 'placeholder' }),
           // The drop-verification (zombie-burn) loop compensates for Spanner
           // Omni's lazy DropDatabase, which can resurrect old storage on a
           // same-name create. Real Cloud Spanner drops durably, so the
           // verification (and its extra create/drop admin churn) is confined
           // strictly to `profile.backend === 'omni'`.
-          createGraph: profile.backend === 'omni'
-            ? graphCreator({ ...fromConnectionProfile(profile), database: 'placeholder' })
+          createGraph: !isSqlite && (profile as { backend: string }).backend === 'omni'
+            ? graphCreator({ ...fromConnectionProfile(profile as never), database: 'placeholder' })
             : undefined,
           plan,
           unbindRoot: projectPath,
@@ -1304,6 +1407,19 @@ async function indexPreflight(
   let repoId = process.env.SPANNERCG_REGISTRY_REPO_ID ?? readCommittedRepoId(projectPath);
   if (envPin) {
     info(`Backend: ${formatSpannerBackendLabel(envPin)} · database ${envPin.database}   (from environment)`);
+  } else if (coords && coords.backend === 'sqlite') {
+    // The local sqlite backend: binding is local-only (nothing is published
+    // anywhere), so bind WITHOUT a confirm prompt — non-interactive runs
+    // (tests, CI, git hooks) converge the same way an interactive one does.
+    if (!repoId) {
+      const fallbackId = path.basename(path.resolve(projectPath)).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+      const suggested = gitOriginSlug(projectPath) ?? fallbackId;
+      writeRepoId(projectPath, suggested);
+      repoId = suggested;
+      info(`Local registry: bound as "${suggested}" (repoId written to spannercg.json; commit it)`);
+    } else {
+      info(`Backend: sqlite (local) · repo "${repoId}"   (machine config from setup)`);
+    }
   } else if (coords) {
     if (!repoId && opts.interactive) {
       const fallbackId = path.basename(path.resolve(projectPath)).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -1419,7 +1535,9 @@ async function indexPreflight(
   }
 
   // ── Source-storage opt-in prompt when publishing to a remote Spanner backend. ──
-  const hasRemoteTarget = Boolean(envPin || (coords && repoId));
+  // (The local sqlite backend never publishes — its flag is accepted and
+  // recorded, but there is no remote target to prompt about.)
+  const hasRemoteTarget = Boolean(envPin || (coords && repoId && coords.backend !== 'sqlite'));
   if (
     opts.interactive &&
     hasRemoteTarget &&
@@ -1542,6 +1660,7 @@ program
           // Quiet mode: no UI, just run against the freshly-recreated graph.
           const result = await cg.indexAll({ scipIndexPath });
           if (!result.success) process.exit(1);
+          await registerSqliteRepo(projectPath);
           // `--no-local-state` is the CI-writer mode: the scratch workspace is
           // deleted on exit, so the push IS the deliverable — a push failure
           // must fail the command loudly (unlike the interactive soft-warn).
@@ -1590,6 +1709,7 @@ program
         if (!finalResult.success) {
           process.exit(1);
         }
+        await registerSqliteRepo(projectPath);
 
         // Platforms without native file-watching get the polling fallback
         // offer here, as the retired `init` used to make it. Skip in
@@ -1740,6 +1860,7 @@ program
 
       if (options.quiet) {
         await cg.sync({ scipIndexPath });
+        await registerSqliteRepo(projectPath);
         cg.destroy();
         return;
       }
@@ -1772,6 +1893,7 @@ program
 
       await pushToSpannerIfConfigured(clack, cg, { noScip: options.scipGuard === false, storeSource: options.storeSource, projectPath });
 
+      await registerSqliteRepo(projectPath);
       if (!process.exitCode) clack.outro('Done');
       cg.destroy();
     } catch (err) {

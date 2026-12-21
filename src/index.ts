@@ -13,6 +13,7 @@
  * knowledge graph from any codebase.
  */
 
+import * as fs from 'fs';
 import * as path from 'path';
 import {
   Node,
@@ -39,7 +40,7 @@ import { GraphStore } from './db/driver';
 import { SqliteStore } from './db/sqlite-store';
 import { SpannerStore } from './db/spanner-store';
 import { type SpannerBackendConfig } from './db/spanner-config';
-import { formatSpannerBackendLabel } from './db/connection-profile';
+import { formatSpannerBackendLabel, type SqliteGraphConfig } from './db/connection-profile';
 import { SpannerBackendError } from './errors';
 import { resolveAttachBackend, resolveWriterTarget, resolveWriterTargetSync, resolveRegistryTarget, AttachResolutionError } from './db/attach-resolver';
 import { pushGraphToSpanner, PushResult, openOrCreateSpannerStore } from './db/spanner-push';
@@ -540,8 +541,14 @@ export class CodeGraph {
    * ranking; it may point at a non-existent directory. Bodies come from the
    * graph's stored content (E3 part 1), so no local files are needed.
    */
-  static async openAttachedFromConfig(cfg: SpannerBackendConfig, displayRoot: string): Promise<CodeGraph> {
+  static async openAttachedFromConfig(cfg: SpannerBackendConfig | SqliteGraphConfig, displayRoot: string): Promise<CodeGraph> {
     const resolvedRoot = path.resolve(displayRoot);
+    // The local sqlite machine backend (spannercg-local-win): the registry's
+    // graph_database is a local file path — serve that graph directly, no
+    // Spanner store involved.
+    if (cfg.backend === 'sqlite') {
+      return CodeGraph.openSqliteGraph(cfg.database, resolvedRoot);
+    }
     const store = SpannerStore.open(cfg);
     // Connectivity + provenance probe: one metadata read tells us the
     // database exists, we can auth, and which graph schema wrote it.
@@ -578,6 +585,26 @@ export class CodeGraph {
     // search shim started above: search-family reads need FTS5 semantics for
     // cross-backend parity, and its nodes-only index is size-gated.
     return instance;
+  }
+
+  /**
+   * Serve a graph stored as a LOCAL SQLite file — the sqlite machine backend's
+   * attach path (spannercg-local-win). `storedDbPath` is the registry's
+   * path.posix-normalized graph database path; `displayRoot` labels path
+   * relativization only. The full query layers wire over the stored graph
+   * exactly as a local index would (FTS5 search included).
+   */
+  static async openSqliteGraph(storedDbPath: string, displayRoot: string): Promise<CodeGraph> {
+    const dbPath = path.normalize(storedDbPath);
+    if (!fs.existsSync(dbPath)) {
+      throw new Error(
+        `The local graph database for this repo was not found at ${dbPath}. ` +
+        'Run `spannercg index` on the repo first (the registry row points at a path that no longer exists).'
+      );
+    }
+    const db = DatabaseConnection.open(dbPath);
+    const queries = new QueryBuilder(db.getDb());
+    return new CodeGraph(db, queries, path.resolve(displayRoot));
   }
 
   /**

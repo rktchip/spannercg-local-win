@@ -36,7 +36,9 @@ import {
   formatSpannerBackendLabel,
   fromConnectionProfile,
   resolveConnectionProfile,
+  resolveSqliteBackend,
   toConnectionProfile,
+  type SqliteGraphConfig,
 } from './connection-profile';
 import { envSpannerBackendConfig, envRegistryBackendConfig, defaultSpannerDatabaseId, type SpannerBackendConfig, type RegistryBackendConfig } from './spanner-config';
 import type { RegistryConfig, RegistryRepoRow } from '../registry/registry-store';
@@ -146,6 +148,18 @@ export function resolveRegistryCoords(env: NodeJS.ProcessEnv = process.env): Reg
   if (coordsCache && coordsCache.env === env && Date.now() - coordsCache.at < COORDS_CACHE_TTL_MS) {
     return coordsCache.coords;
   }
+  // The local sqlite machine backend: the "instance" is this machine, the
+  // phone book is a local node:sqlite file (see registry/local-registry.ts).
+  const sqlite = resolveSqliteBackend(env);
+  if (sqlite) {
+    const coords: RegistryConfig = {
+      backend: 'sqlite',
+      instance: 'local',
+      ...(sqlite.dbDir ? { dbDir: sqlite.dbDir } : {}),
+    };
+    coordsCache = { at: Date.now(), env, coords };
+    return coords;
+  }
   const resolved = resolveConnectionProfile(env);
   const coords: RegistryConfig | null = !resolved ? null : {
     ...fromConnectionProfile(resolved.profile),
@@ -189,7 +203,7 @@ export const __clearAttachCachesForTests = clearAttachCaches;
 // ── the async resolution (registry lookup) ──────────────────────────────────
 
 export type AttachResolution =
-  | { ok: true; source: 'env' | 'registry'; cfg: SpannerBackendConfig; repoId?: string }
+  | { ok: true; source: 'env' | 'registry'; cfg: SpannerBackendConfig | SqliteGraphConfig; repoId?: string }
   | { ok: false; reason: 'no-identity' | 'no-coords' | 'repo-not-registered' | 'registry-unreachable'; detail: string };
 
 /**
@@ -212,8 +226,8 @@ export class AttachResolutionError extends Error {
 export type RegistryLister = (coords: RegistryConfig) => Promise<RegistryRepoRow[]>;
 
 async function defaultListRepos(coords: RegistryConfig): Promise<RegistryRepoRow[]> {
-  const { RegistryStore } = await import('../registry/registry-store');
-  const store = RegistryStore.open(coords);
+  const { openRegistry } = await import('../registry/registry-store');
+  const store = await openRegistry(coords);
   try {
     return await store.listRepos();
   } finally {
@@ -306,6 +320,15 @@ export async function resolveAttachBackend(
     });
   }
 
+  // The local sqlite backend: the registry row's graph_database IS a local
+  // file path — attach straight to it, no Spanner coordinates.
+  if (coords.backend === 'sqlite') {
+    return remember({
+      ok: true, source: 'registry', repoId: hit.repo_id,
+      cfg: { backend: 'sqlite', database: hit.graph_database },
+    });
+  }
+
   return remember({
     ok: true, source: 'registry', repoId: hit.repo_id,
     cfg: {
@@ -336,6 +359,9 @@ export interface WriterTarget {
  * resolveWriterTarget upgrades it to the registry's recorded name.
  */
 export function resolveWriterTargetSync(projectRoot: string, env: NodeJS.ProcessEnv = process.env): WriterTarget | null {
+  // The local sqlite backend has no write/push target: index and sync build
+  // the local graph only (the registry row is touched in place, never pushed).
+  if (resolveSqliteBackend(env)) return null;
   const repoId = env.SPANNERCG_REGISTRY_REPO_ID ?? readCommittedRepoId(projectRoot);
   const pin = envSpannerBackendConfig(env);
   if (pin) return { cfg: pin, repoId, source: 'env' };
@@ -383,6 +409,8 @@ export async function resolveWriterTarget(
  * then runs its plain single-database branch with no registry stage.
  */
 export function resolveRegistryTarget(projectRoot: string, env: NodeJS.ProcessEnv = process.env): RegistryBackendConfig | null {
+  // No registry claim/ledger stage on the local sqlite backend.
+  if (resolveSqliteBackend(env)) return null;
   const pin = envRegistryBackendConfig(env);
   if (pin) return pin;
   const coords = resolveRegistryCoords(env);

@@ -37,7 +37,7 @@ import {
 
 export interface RepoRouterDeps {
   listRepos?: () => Promise<RegistryRepoRow[]>;
-  openGraph?: (cfg: SpannerBackendConfig, displayRoot: string) => Promise<CodeGraph>;
+  openGraph?: (cfg: SpannerBackendConfig | { backend: 'sqlite'; database: string }, displayRoot: string) => Promise<CodeGraph>;
   /** Override the freshness TTL (ms) before `resolve()` re-queries the catalog
    *  for an already-open repo handle. Defaults to `SPANNERCG_REPO_RESOLVE_TTL_MS` (5,000ms). */
   resolveFreshnessTtlMs?: number;
@@ -134,8 +134,10 @@ export class RepoRouter {
     private readonly deps?: RepoRouterDeps
   ) {}
 
-  /** The instance the router serves, for display (`omni @ <endpoint>` on Omni). */
+  /** The instance the router serves, for display (`omni @ <endpoint>` on Omni,
+   *  `sqlite (local)` on the local backend). */
   get instanceLabel(): string {
+    if ((this.reg.backend as string | undefined) === 'sqlite') return 'sqlite (local)';
     return isOmniConfig(this.reg) ? formatSpannerBackendLabel(this.reg) : this.reg.instance;
   }
 
@@ -191,11 +193,13 @@ export class RepoRouter {
       }
     }
 
-    const { RegistryStore } = await import('../registry/registry-store');
-    const store = RegistryStore.open({
-      ...fromConnectionProfile(toConnectionProfile(this.reg)),
-      database: this.reg.database,
-    });
+    const { openRegistry } = await import('../registry/registry-store');
+    const regDbDir = (this.reg as { dbDir?: string }).dbDir;
+    const store = await openRegistry(
+      (this.reg.backend as string | undefined) === 'sqlite'
+        ? { backend: 'sqlite', instance: 'local', ...(regDbDir ? { dbDir: regDbDir } : {}) }
+        : { ...fromConnectionProfile(toConnectionProfile(this.reg)), database: this.reg.database }
+    );
     try {
       // Bound the read so an unreachable registry fails fast instead of hanging
       // the whole tool call for the Spanner RPC deadline.
@@ -257,10 +261,13 @@ export class RepoRouter {
     if (inFlight) return inFlight;
 
     this.evictIdle();
-    const cfg: SpannerBackendConfig = {
-      ...fromConnectionProfile(toConnectionProfile(this.reg)),
-      database: repo.graphDatabase,
-    };
+    const cfg: SpannerBackendConfig | { backend: 'sqlite'; database: string } =
+      (this.reg.backend as string | undefined) === 'sqlite'
+        ? { backend: 'sqlite', database: repo.graphDatabase }
+        : {
+            ...fromConnectionProfile(toConnectionProfile(this.reg)),
+            database: repo.graphDatabase,
+          };
     const displayRoot = path.join(
       os.tmpdir(),
       'spannercg-remote',

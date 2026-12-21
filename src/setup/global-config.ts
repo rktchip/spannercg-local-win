@@ -24,10 +24,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import type { SpannerBackendKind, SpannerConnectionProfile } from '../db/connection-profile';
+import type { MachineBackendKind, SpannerConnectionProfile } from '../db/connection-profile';
 
 export interface GlobalSpannerConfig {
-  backend?: SpannerBackendKind;
+  backend?: MachineBackendKind;
   project?: string;
   instance?: string;
   /** The shared registry database name (design default when absent). */
@@ -35,6 +35,10 @@ export interface GlobalSpannerConfig {
   /** Local Spanner Omni endpoint (host:port on loopback, e.g. localhost:15000).
    *  Absent for Google Cloud Spanner via ADC. Coordinates only; NEVER credentials. */
   endpoint?: string;
+  /** Local sqlite backend (spannercg-local-win): data directory holding
+   *  registry.db and any local data files. Only meaningful with backend
+   *  "sqlite"; absent ⇒ the platform default (see local-registry.ts). */
+  dbDir?: string;
 }
 
 /** Resolve the config directory: `%APPDATA%\spannercg` on Windows, else
@@ -67,11 +71,12 @@ export function readGlobalConfig(env: NodeJS.ProcessEnv = process.env): GlobalSp
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const c = parsed as Record<string, unknown>;
       return {
-        backend: c.backend === 'cloud' || c.backend === 'omni' ? c.backend : undefined,
+        backend: c.backend === 'cloud' || c.backend === 'omni' || c.backend === 'sqlite' ? c.backend : undefined,
         project: typeof c.project === 'string' ? c.project : undefined,
         instance: typeof c.instance === 'string' ? c.instance : undefined,
         registryDatabase: typeof c.registryDatabase === 'string' ? c.registryDatabase : undefined,
         endpoint: typeof c.endpoint === 'string' ? c.endpoint : undefined,
+        dbDir: typeof c.dbDir === 'string' ? c.dbDir : undefined,
       };
     }
     process.stderr.write(`[spannercg] Warning: ignoring malformed config file at ${cfgPath} (expected a JSON object).\n`);
@@ -98,7 +103,12 @@ export function writeGlobalConfig(next: GlobalSpannerConfig, env: NodeJS.Process
   // Switch-safe cleanup: switching to omni drops cloud project/instance;
   // switching to cloud (or writing a cloud instance without endpoint) drops
   // any stale omni endpoint/backend and clears project if explicitly omitted.
-  if (next.backend === 'omni') {
+  // The sqlite backend carries only dbDir — no Spanner keys to clean.
+  if (next.backend === 'sqlite') {
+    delete rawExisting.project;
+    delete rawExisting.instance;
+    delete rawExisting.endpoint;
+  } else if (next.backend === 'omni') {
     delete rawExisting.project;
     delete rawExisting.instance;
   } else if (next.backend === 'cloud' || (next.instance !== undefined && next.endpoint === undefined)) {
@@ -160,7 +170,7 @@ export function resolveGlobalDefault(env: NodeJS.ProcessEnv = process.env): Glob
   const file = readGlobalConfig(env);
   const envBackend = env.SPANNERCG_SPANNER_BACKEND?.trim();
   const hasEnvCloud = Boolean(env.SPANNERCG_SPANNER_INSTANCE || env.SPANNERCG_SPANNER_PROJECT);
-  const backend: SpannerBackendKind | undefined =
+  const backend: MachineBackendKind | undefined =
     envBackend === 'cloud' || envBackend === 'omni'
       ? envBackend
       : hasEnvCloud

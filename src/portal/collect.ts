@@ -21,6 +21,7 @@
  * degrade to "—". Nothing here touches the hot push path.
  */
 
+import * as fs from 'fs';
 import type { GraphStats } from '../types';
 import {
   RegistryStore,
@@ -305,7 +306,12 @@ export async function buildPortalData(src: PortalSources): Promise<PortalData> {
 export async function collectPortalData(
   cfg: { registry: RegistryConfig; project: string | null; nowMs: number },
 ): Promise<PortalData> {
-  const registry = RegistryStore.open(cfg.registry);
+  const isSqliteRegistry = cfg.registry.backend === 'sqlite';
+  const registry = isSqliteRegistry
+    ? (await import('../registry/local-registry')).LocalRegistryStore.open(
+        (await import('../registry/local-registry')).resolveSqliteDbDir(cfg.registry.dbDir)
+      )
+    : RegistryStore.open(cfg.registry);
   const isOmni = isOmniConfig(cfg.registry);
   const sources: PortalSources = {
     instance: {
@@ -321,7 +327,9 @@ export async function collectPortalData(
     listRepos: () => registry.listRepos(),
     listRecentJobs: (repoId) => registry.listRecentJobs(repoId),
     getJobEvents: (repoId, jobId) => registry.getJobEvents(repoId, jobId),
-    sampleGraph: (repo) => sampleGraphDb(repo, cfg.registry),
+    sampleGraph: (repo) => isSqliteRegistry
+      ? sampleGraphSqlite(repo)
+      : sampleGraphDb(repo, cfg.registry),
   };
   try {
     return await buildPortalData(sources);
@@ -367,5 +375,44 @@ async function sampleGraphDb(
     return null;
   } finally {
     if (store) await store.close().catch(() => {});
+  }
+}
+
+/**
+ * Local sqlite backend (spannercg-local-win) graph sampler: the repo's graph
+ * is a local file — open it with the same QueryBuilder the local index uses
+ * and read the stats the portal renders. Fields with no local equivalent
+ * (Spanner-store-only analytics) degrade to null/[] — the portal renders "—".
+ */
+async function sampleGraphSqlite(repo: RegistryRepoRow): Promise<GraphSample | null> {
+  let db: import('../db/sqlite-adapter').SqliteDatabase | null = null;
+  try {
+    const { fromStoredGraphPath } = await import('../registry/local-registry');
+    const { DatabaseConnection } = await import('../db/index');
+    const { QueryBuilder } = await import('../db/queries');
+    const file = fromStoredGraphPath(repo.graph_database);
+    if (!fs.existsSync(file)) return null;
+    const conn = DatabaseConnection.open(file);
+    db = conn.getDb();
+    const q = new QueryBuilder(db);
+    const stats = q.getStats();
+    const unresolvedRefs = q.getUnresolvedReferencesCount();
+    const dominant = q.getDominantFile();
+    const indexedAtMs = q.getLastIndexedAt();
+    const schemaRaw = q.getMetadata('schema_version');
+    return {
+      stats,
+      unresolvedRefs,
+      unresolvedDistinct: null,
+      topUnresolvedRefs: [],
+      edgesByProvenance: [],
+      dominantFile: dominant ? { path: dominant.filePath, edgeCount: dominant.edgeCount } : null,
+      indexedAtMs,
+      schemaVersion: schemaRaw != null ? Number(schemaRaw) || null : null,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (db) { try { db.close(); } catch { /* best effort */ } }
   }
 }
