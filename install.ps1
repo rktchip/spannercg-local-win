@@ -39,13 +39,8 @@ try {
 function C([int]$code, [string]$s) {
   if ($script:VT) { return "$ESC[${code}m$s$ESC[0m" } else { return $s }
 }
-# Shade + box glyphs (0x2588 solid, 0x2593 dark, 0x2592 med, 0x2591 light,
-# 0x250c/0x2510/0x2514/0x2518 box corners, 0x2500 horizontal, 0x2502 vertical,
-# 0x2714 check, 0x2612 ballot x, 0x2610 ballot empty)
-$SOLID = [string][char]0x2588
-$DARK  = [string][char]0x2593
-$MED   = [string][char]0x2592
-$LIGHT = [string][char]0x2591
+# Box glyphs (0x250c/0x2510/0x2514/0x2518 corners, 0x2500 horizontal,
+# 0x2502 vertical, 0x2714 check, 0x2612 ballot x, 0x2610 ballot empty)
 $TL = [string][char]0x250C
 $TR = [string][char]0x2510
 $BL = [string][char]0x2514
@@ -56,16 +51,6 @@ $CHECK = [string][char]0x2714
 $BOXX = [string][char]0x2612
 $BOXO = [string][char]0x2610
 
-# 256-color gradient across a string (cyan 51 -> magenta 201 by default).
-function Grad([string]$s, [int]$from = 51, [int]$to = 201) {
-  if (-not $script:VT -or $s.Length -eq 0) { return $s }
-  $out = ""
-  for ($i = 0; $i -lt $s.Length; $i++) {
-    $c = [int]($from + ($to - $from) * $i / [math]::Max(1, $s.Length - 1))
-    $out += "$ESC[38;5;${c}m$($s[$i])"
-  }
-  return $out + "$ESC[0m"
-}
 # Visible length (ANSI stripped) - for padding inside boxes.
 function VisLen([string]$s) { return (($s -replace "$ESC\[[0-9;]*m", "").Length) }
 function PadBox([string]$s, [int]$width) {
@@ -75,20 +60,9 @@ function PadBox([string]$s, [int]$width) {
 }
 
 $TotalSteps = 8
-$BarW = 22
 function Show-Step {
   param([int]$Index, [string]$Label, [string]$Status, [int]$StatusColor = 32)
-  $filled = [int][math]::Round($BarW * $Index / $TotalSteps)
-  # Gradient-shade fill: solid blocks brighten toward the head of the bar.
-  $bar = ""
-  for ($i = 0; $i -lt $BarW; $i++) {
-    if ($i -lt $filled) {
-      $shade = if ($i -ge $filled - 3) { $SOLID } elseif ($i -ge $filled - 6) { $DARK } else { $MED }
-      $bar += $shade
-    } else { $bar += $LIGHT }
-  }
-  $line = "[{0}] {1}/{2}  {3}" -f (C 36 $bar), $Index, $TotalSteps, $Label.PadRight(30)
-  Write-Host ($line + (C $StatusColor $Status))
+  Write-Host ("{0}/{1}  {2}  {3}" -f $Index, $TotalSteps, $Label.PadRight(30), (C $StatusColor $Status))
 }
 function Rule([string]$title) {
   if ($title) {
@@ -100,21 +74,21 @@ function Rule([string]$title) {
   }
 }
 
-# Banner - retro 3D block-font logo. Art is base64-embedded (UTF-8) so the
-# script source stays pure ASCII: gradient face rows, a cast-shadow band
-# (dark shade-block chars, offset right), and a floor gradient. Width <= 57 cols - never
-# wraps in an 80-col console.
-$faceB64 = "IOKWiOKWiOKWiOKWiCDilojilojilojiloggICDilojilojiloggIOKWiCAgIOKWiCDiloggICDilogg4paI4paI4paI4paI4paIIOKWiOKWiOKWiOKWiCAgIOKWiOKWiOKWiOKWiCAg4paI4paI4paI4paICuKWiCAgICAg4paIICAg4paIIOKWiCAgIOKWiCDilojiloggIOKWiCDilojiloggIOKWiCDiloggICAgIOKWiCAgIOKWiCDiloggICAgIOKWiCAgICAKIOKWiOKWiOKWiCAg4paI4paI4paI4paIICDilojilojilojilojilogg4paIIOKWiCDilogg4paIIOKWiCDilogg4paI4paI4paI4paIICDilojilojilojiloggIOKWiCAgICAg4paIICDilojilogKICAgIOKWiCDiloggICAgIOKWiCAgIOKWiCDiloggIOKWiOKWiCDiloggIOKWiOKWiCDiloggICAgIOKWiCDiloggICDiloggICAgIOKWiCAgIOKWiArilojilojilojiloggIOKWiCAgICAg4paIICAg4paIIOKWiCAgIOKWiCDiloggICDilogg4paI4paI4paI4paI4paIIOKWiCAg4paIICAg4paI4paI4paI4paIICDilojilojilojilog="
-$shadowB64 = "ICAgICDilpHilpHilpHilpEg4paR4paR4paR4paRICAg4paR4paR4paRICDilpEgICDilpEg4paRICAg4paRIOKWkeKWkeKWkeKWkeKWkSDilpHilpHilpHilpEgICDilpHilpHilpHilpEgIOKWkeKWkeKWkeKWkQogICAg4paRICAgICDilpEgICDilpEg4paRICAg4paRIOKWkeKWkSAg4paRIOKWkeKWkSAg4paRIOKWkSAgICAg4paRICAg4paRIOKWkSAgICAg4paRICAgIAogICAgIOKWkeKWkeKWkSAg4paR4paR4paR4paRICDilpHilpHilpHilpHilpEg4paRIOKWkSDilpEg4paRIOKWkSDilpEg4paR4paR4paR4paRICDilpHilpHilpHilpEgIOKWkSAgICAg4paRICDilpHilpHilpEKICAgICAgICDilpEg4paRICAgICDilpEgICDilpEg4paRICDilpHilpEg4paRICDilpHilpEg4paRICAgICDilpEg4paRICAg4paRICAgICDilpEgICDilpEKICAgIOKWkeKWkeKWkeKWkSAg4paRICAgICDilpEgICDilpEg4paRICAg4paRIOKWkSAgIOKWkSDilpHilpHilpHilpHilpEg4paRICDilpEgICDilpHilpHilpHilpEgIOKWkeKWkeKWkeKWkQ=="
-$floorB64 = "4paR4paS4paT4paI4paI4paI4paT4paS4paR4paR4paS4paT4paI4paI4paI4paT4paS4paR4paR4paS4paT4paI4paI4paI4paT4paS4paR"
+# Banner - retro 3D wordmark: outlined block letters (border = dilated
+# silhouette in dark shades), face = one unified cyan->magenta gradient
+# sweep across the whole word. Art is base64/UTF-8 embedded - colored
+# variant for VT output, plain variant for redirected output; the script
+# source stays pure ASCII. Width <= 72 cols: never wraps in an 80-col console.
+$artColoredB64 = "IBtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkyAbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzI0beKWkxtbMzg7NTsyNG3ilpMbWzM4OzU7MjRt4paTICAbWzM4OzU7MjRt4paTG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkyAgG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMgG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTIBtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzkxbeKWkyAgG1szODs1OzkxbeKWkxtbMzg7NTs5MW3ilpMbWzM4OzU7OTFt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTICAbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzBtChtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTs4MW3ilogbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTs4MW3ilogbWzM4OzU7ODFt4paIG1szODs1OzI0beKWkxtbMzg7NTsyNG3ilpMbWzM4OzU7MjRt4paTG1szODs1OzI0beKWkxtbMzg7NTs4MW3ilogbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTsxMTFt4paIG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7MTQxbeKWiBtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE0MW3ilogbWzM4OzU7MTQxbeKWiBtbMzg7NTsxNDFt4paIG1szODs1OzE0MW3ilogbWzM4OzU7NTVt4paTIBtbMzg7NTs1NW3ilpMbWzM4OzU7MTQxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkxbeKWkxtbMzg7NTs5MW3ilpMbWzM4OzU7OTFt4paTG1szODs1OzkxbeKWkxtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTsyMDFt4paIG1szODs1OzIwMW3ilogbWzM4OzU7MjAxbeKWiBtbMzg7NTsyMDFt4paIG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzBtChtbMzg7NTsyM23ilpMbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTs1MW3ilogbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTs4MW3ilogbWzM4OzU7ODFt4paIG1szODs1OzIzbeKWkxtbMzg7NTsyNG3ilpMbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTsyNG3ilpMbWzM4OzU7MjRt4paTG1szODs1OzgxbeKWiBtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTs4MW3ilogbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTsxMTFt4paIG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs2MG3ilpMgG1szODs1OzYwbeKWkxtbMzg7NTsxMTFt4paIG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzU1beKWkyAbWzM4OzU7NTVt4paTG1szODs1OzE0MW3ilogbWzM4OzU7MTQxbeKWiBtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7OTFt4paTG1szODs1OzkxbeKWkxtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7OTFt4paTG1szODs1OzkybeKWkxtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTsyMDFt4paIG1szODs1OzIwMW3ilogbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTsyMDFt4paIG1szODs1OzIwMW3ilogbWzM4OzU7OTJt4paTG1swbQobWzM4OzU7MjNt4paTG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTsyM23ilpMbWzM4OzU7MjRt4paTG1szODs1OzgxbeKWiBtbMzg7NTs4MW3ilogbWzM4OzU7MjRt4paTG1szODs1OzI0beKWkxtbMzg7NTs4MW3ilogbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7ODFt4paIG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs1NW3ilpMbWzM4OzU7MTQxbeKWiBtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE0MW3ilogbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMgIBtbMzg7NTs1NW3ilpMbWzM4OzU7MTQxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkxbeKWkxtbMzg7NTs5MW3ilpMbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkxbeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzIwMW3ilogbWzM4OzU7MjAxbeKWiBtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1swbQobWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTIBtbMzg7NTsyM23ilpMbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTs4MW3ilogbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTsyNG3ilpMbWzM4OzU7MjRt4paTG1szODs1OzI0beKWkxtbMzg7NTs4MW3ilogbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTs4MW3ilogbWzM4OzU7ODFt4paIG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs1NW3ilpMbWzM4OzU7MTQxbeKWiBtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE0MW3ilogbWzM4OzU7MTQxbeKWiBtbMzg7NTsxNDFt4paIG1szODs1OzU1beKWkyAgG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7OTFt4paTG1szODs1OzkxbeKWkxtbMzg7NTs5MW3ilpMbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkxbeKWkyAgICAbWzM4OzU7OTJt4paTG1szODs1OzIwMW3ilogbWzM4OzU7MjAxbeKWiBtbMzg7NTs5Mm3ilpMbWzM4OzU7MjAxbeKWiBtbMzg7NTsyMDFt4paIG1szODs1OzIwMW3ilogbWzM4OzU7OTJt4paTG1swbQobWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7ODFt4paIG1szODs1OzgxbeKWiBtbMzg7NTsyM23ilpMbWzM4OzU7MjRt4paTG1szODs1OzI0beKWkxtbMzg7NTsyNG3ilpMgG1szODs1OzI0beKWkxtbMzg7NTs4MW3ilogbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7ODFt4paIG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTsxMTFt4paIG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzE0MW3ilogbWzM4OzU7MTQxbeKWiBtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE0MW3ilogbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMgIBtbMzg7NTs1NW3ilpMbWzM4OzU7MTQxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzU1beKWkxtbMzg7NTsxNzFt4paIG1szODs1OzU1beKWkxtbMzg7NTs5MW3ilpMgG1szODs1OzkxbeKWkxtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7OTFt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7MjAxbeKWiBtbMzg7NTsyMDFt4paIG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7MjAxbeKWiBtbMzg7NTsyMDFt4paIG1szODs1OzkybeKWkxtbMG0KG1szODs1OzIzbeKWkxtbMzg7NTs1MW3ilogbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzgxbeKWiBtbMzg7NTs4MW3ilogbWzM4OzU7MjNt4paTICAgIBtbMzg7NTsyNG3ilpMbWzM4OzU7ODFt4paIG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzgxbeKWiBtbMzg7NTs2MG3ilpMgG1szODs1OzYwbeKWkxtbMzg7NTsxMTFt4paIG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTsxMTFt4paIG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE0MW3ilogbWzM4OzU7NTVt4paTIBtbMzg7NTs1NW3ilpMbWzM4OzU7MTQxbeKWiBtbMzg7NTsxNDFt4paIG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkyAbWzM4OzU7NTVt4paTG1szODs1OzE0MW3ilogbWzM4OzU7MTcxbeKWiBtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzE3MW3ilogbWzM4OzU7OTFt4paTG1szODs1OzkxbeKWkxtbMzg7NTs5MW3ilpMbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkxbeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7MjAxbeKWiBtbMzg7NTsyMDFt4paIG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7MjAxbeKWiBtbMzg7NTsyMDFt4paIG1szODs1OzkybeKWkxtbMG0KG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzgxbeKWiBtbMzg7NTs4MW3ilogbWzM4OzU7MjNt4paTICAgIBtbMzg7NTsyNG3ilpMbWzM4OzU7ODFt4paIG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzgxbeKWiBtbMzg7NTs2MG3ilpMgG1szODs1OzYwbeKWkxtbMzg7NTsxMTFt4paIG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzExMW3ilogbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7MTExbeKWiBtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzU1beKWkyAbWzM4OzU7NTVt4paTG1szODs1OzE0MW3ilogbWzM4OzU7MTQxbeKWiBtbMzg7NTsxNDFt4paIG1szODs1OzE0MW3ilogbWzM4OzU7MTQxbeKWiBtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTsxNDFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7MTcxbeKWiBtbMzg7NTs5MW3ilpMbWzM4OzU7OTFt4paTG1szODs1OzkxbeKWkxtbMzg7NTsxNzFt4paIG1szODs1OzE3MW3ilogbWzM4OzU7MTcxbeKWiBtbMzg7NTsxNzFt4paIG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTsyMDFt4paIG1szODs1OzIwMW3ilogbWzM4OzU7MjAxbeKWiBtbMzg7NTsyMDFt4paIG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzBtCiAbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMgG1szODs1OzIzbeKWkxtbMzg7NTsyM23ilpMbWzM4OzU7MjNt4paTG1szODs1OzIzbeKWkyAgICAbWzM4OzU7MjRt4paTG1szODs1OzI0beKWkxtbMzg7NTs2MG3ilpMgG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTIBtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkyAbWzM4OzU7NjBt4paTG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMgG1szODs1OzYwbeKWkxtbMzg7NTs2MG3ilpMbWzM4OzU7NjBt4paTIBtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkyAbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTIBtbMzg7NTs1NW3ilpMbWzM4OzU7NTVt4paTG1szODs1OzU1beKWkxtbMzg7NTs1NW3ilpMgG1szODs1OzU1beKWkxtbMzg7NTs5MW3ilpMbWzM4OzU7OTFt4paTIBtbMzg7NTs5MW3ilpMbWzM4OzU7OTFt4paTG1szODs1OzkxbeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkyAgG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1szODs1OzkybeKWkxtbMzg7NTs5Mm3ilpMbWzM4OzU7OTJt4paTG1swbQ=="
+$artPlainB64 = "IOKWk+KWk+KWk+KWk+KWk+KWkyDilpPilpPilpPilpPilpPilpPilpMgIOKWk+KWk+KWk+KWk+KWkyAg4paT4paT4paTIOKWk+KWk+KWkyDilpPilpPilpMg4paT4paT4paTIOKWk+KWk+KWk+KWk+KWk+KWk+KWkyDilpPilpPilpPilpPilpPilpPilpMgIOKWk+KWk+KWk+KWk+KWk+KWkyAg4paT4paT4paT4paT4paT4paTCuKWk+KWk+KWiOKWiOKWiOKWiOKWk+KWk+KWk+KWiOKWiOKWiOKWiOKWiOKWk+KWk+KWk+KWk+KWiOKWiOKWiOKWk+KWkyDilpPilojilpPilpPilpPilojilpMg4paT4paI4paT4paT4paT4paI4paTIOKWk+KWiOKWiOKWiOKWiOKWiOKWkyDilpPilojilojilojilojilojilpPilpPilpPilpPilojilojilojilojilpPilpPilpPilpPilojilojilojilojilpPilpMK4paT4paI4paI4paT4paT4paT4paI4paT4paT4paI4paI4paT4paT4paI4paI4paT4paT4paI4paT4paT4paT4paI4paTIOKWk+KWiOKWiOKWk+KWk+KWiOKWkyDilpPilojilojilpPilpPilojilpMg4paT4paI4paI4paT4paT4paT4paTIOKWk+KWiOKWiOKWk+KWk+KWiOKWiOKWk+KWk+KWiOKWiOKWk+KWk+KWiOKWiOKWk+KWk+KWiOKWiOKWk+KWk+KWiOKWiOKWkwrilpPilojilojilpPilpPilpPilpPilpPilpPilojilojilpPilpPilojilojilpPilpPilojilpPilpPilpPilojilpMg4paT4paI4paT4paI4paT4paI4paTIOKWk+KWiOKWk+KWiOKWk+KWiOKWkyDilpPilojilojilpPilpPilpMgIOKWk+KWiOKWiOKWk+KWk+KWiOKWiOKWk+KWk+KWiOKWiOKWk+KWk+KWk+KWk+KWk+KWk+KWiOKWiOKWk+KWk+KWk+KWk+KWkwrilpPilpPilojilojilojilpPilpMg4paT4paI4paI4paI4paI4paI4paT4paT4paT4paI4paI4paI4paI4paI4paTIOKWk+KWiOKWk+KWiOKWk+KWiOKWkyDilpPilojilpPilojilpPilojilpMg4paT4paI4paI4paI4paI4paTICDilpPilojilojilojilojilojilpPilpPilpPilojilojilpMgICAg4paT4paI4paI4paT4paI4paI4paI4paTCuKWk+KWk+KWk+KWk+KWiOKWiOKWk+KWk+KWk+KWiOKWiOKWk+KWk+KWk+KWkyDilpPilojilpPilpPilpPilojilpMg4paT4paI4paT4paT4paI4paI4paTIOKWk+KWiOKWk+KWk+KWiOKWiOKWkyDilpPilojilojilpPilpPilpMgIOKWk+KWiOKWiOKWk+KWiOKWk+KWkyDilpPilojilojilpPilpPilpPilpPilpPilpPilojilojilpPilpPilojilojilpMK4paT4paI4paT4paT4paT4paI4paI4paT4paT4paI4paI4paTICAgIOKWk+KWiOKWkyDilpPilojilpMg4paT4paI4paT4paT4paI4paI4paTIOKWk+KWiOKWk+KWk+KWiOKWiOKWkyDilpPilojilojilpPilpPilpPilpMg4paT4paI4paI4paT4paT4paI4paT4paT4paT4paI4paI4paT4paT4paI4paI4paT4paT4paI4paI4paT4paT4paI4paI4paTCuKWk+KWk+KWiOKWiOKWiOKWiOKWk+KWk+KWk+KWiOKWiOKWkyAgICDilpPilojilpMg4paT4paI4paTIOKWk+KWiOKWk+KWk+KWk+KWiOKWkyDilpPilojilpPilpPilpPilojilpMg4paT4paI4paI4paI4paI4paI4paTIOKWk+KWiOKWiOKWk+KWk+KWk+KWiOKWk+KWk+KWk+KWiOKWiOKWiOKWiOKWk+KWk+KWk+KWk+KWiOKWiOKWiOKWiOKWk+KWkwog4paT4paT4paT4paT4paT4paTIOKWk+KWk+KWk+KWkyAgICDilpPilpPilpMg4paT4paT4paTIOKWk+KWk+KWkyDilpPilpPilpMg4paT4paT4paTIOKWk+KWk+KWkyDilpPilpPilpPilpPilpPilpPilpMg4paT4paT4paT4paTIOKWk+KWk+KWkyDilpPilpPilpPilpPilpPilpMgIOKWk+KWk+KWk+KWk+KWk+KWkw=="
 $utf8 = [System.Text.Encoding]::UTF8
-$faceRows = $utf8.GetString([Convert]::FromBase64String($faceB64)) -split "`n"
-$shadowRows = $utf8.GetString([Convert]::FromBase64String($shadowB64)) -split "`n"
-$floorRow = $utf8.GetString([Convert]::FromBase64String($floorB64))
+$art = if ($script:VT) {
+  $utf8.GetString([Convert]::FromBase64String($artColoredB64))
+} else {
+  $utf8.GetString([Convert]::FromBase64String($artPlainB64))
+}
 Write-Host ""
-foreach ($r in $faceRows) { Write-Host (Grad $r) }
-foreach ($r in $shadowRows) { Write-Host (C 238 $r) }
-Write-Host (C 90 $floorRow)
+foreach ($r in ($art -split "`n")) { Write-Host $r }
 Write-Host ""
 Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner")
 Write-Host ""
@@ -269,18 +243,18 @@ function Show-AgentMenu {
 if ($Agents.Trim() -ne "") {
   $selected = Resolve-AgentSelection $Agents
   $menuMode = "-Agents spec"
-} elseif (-not [Console]::IsInputRedirected) {
+} else {
+  # Always ATTEMPT the interactive menu (it drains stale keys first, then
+  # renders and waits). Only fall back to the default when console input
+  # genuinely is not available - never gate on IsInputRedirected, which has
+  # been unreliable across hosts/launchers.
   try {
     $selected = Show-AgentMenu
     $menuMode = "menu"
-  } catch [System.Management.Automation.MethodInvocationException] {
-    # ReadKey unavailable after all - fall back to the default.
+  } catch {
     $selected = Resolve-AgentSelection ""
     $menuMode = "default (no console input)"
   }
-} else {
-  $selected = Resolve-AgentSelection ""
-  $menuMode = "default (non-interactive)"
 }
 $selectedNames = if ($selected.Count) { ($selected | ForEach-Object { ($targets | Where-Object Id -eq $_).Name }) -join ", " } else { "none" }
 Show-Step 4 "agent selection ($menuMode)" $selectedNames 36
