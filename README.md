@@ -4,10 +4,19 @@ Windows-native fork of [cloudspannerecosystem/spannercg](https://github.com/clou
 backed by Node's built-in SQLite (node:sqlite + FTS5) instead of Spanner Omni.
 Runs on Windows 10 and Windows 11 with no Docker, no WSL2, and no Linux VM.
 
-## One-Command Install (PowerShell)
+## One-Command Install
+
+**PowerShell** (Windows Terminal, or Start → "Windows PowerShell"):
 
 ```powershell
 irm https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/install.ps1 | iex
+```
+
+**CMD** (Command Prompt) — `irm` is a PowerShell alias and does not exist in
+CMD; this variant downloads the script and runs it through PowerShell:
+
+```bat
+curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/install.ps1 -o "%TEMP%\spannercg-install.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\spannercg-install.ps1" && del "%TEMP%\spannercg-install.ps1"
 ```
 
 What the installer does:
@@ -40,10 +49,16 @@ For compiler-verified symbol edges instead of name matching, pass `--scip path\t
 ## Auto-Sync on Git Events
 
 `irm ... | iex` cannot pass script parameters — for hooks, run the installed
-copy directly:
+copy directly. PowerShell:
 
 ```powershell
 & "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath "C:\path\to\your-repo"
+```
+
+CMD:
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\spannercg-local-win\install.ps1" -RepoPath "C:\path\to\your-repo"
 ```
 
 That installs all three hook templates from `hooks/` into that repo's
