@@ -1,0 +1,3 @@
+# Git hook templates ship with Unix LF endings so they run under Git Bash /
+# WSL sh on any machine, regardless of the cloning machine's core.autocrlf.
+hooks/* text eol=lf

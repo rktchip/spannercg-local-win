@@ -27,11 +27,19 @@ spannercg index --store-source
 
 For compiler-verified symbol edges instead of name matching, pass `--scip path\to\index.scip`.
 
-## Auto-Sync on git push
+## Auto-Sync on Git Events
 
-Copy `hooks/pre-push` into your repo's `.git/hooks/pre-push` (or run
-`install.ps1 -RepoPath C:\path\to\your-repo`) so `spannercg sync` runs
-automatically whenever you push.
+`install.ps1 -RepoPath C:\path\to\your-repo` installs all three hook templates
+from `hooks/` into that repo's `.git/hooks/` (LF endings preserved):
+
+- `post-checkout` — branch checkouts (not single-file ones) run `spannercg sync`
+- `post-commit` — every commit runs `spannercg sync`
+- `pre-push` — every push runs `spannercg sync`
+
+Switching between branches such as development and production in a single
+checkout refreshes that repo's graph automatically. Each project repo keeps
+its own separate SQLite graph file (`<repo>\.spannercg\spannercg.db`), tracked
+by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
 
 ## What "sqlite backend" means here
 

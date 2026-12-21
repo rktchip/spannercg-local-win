@@ -98,7 +98,11 @@ if ($mcp.mcpServers.PSObject.Properties["spannercg"]) {
 if ($RepoPath -ne "") {
   $hookDir = Join-Path $RepoPath ".git\hooks"
   New-Item -ItemType Directory -Force -Path $hookDir | Out-Null
-  Copy-Item -Force (Join-Path $InstallDir "hooks\pre-push") (Join-Path $hookDir "pre-push")
+  # Copy-Item is a byte copy: LF endings land as-is (.gitattributes pins
+  # hooks/* to eol=lf inside the clone, so autocrlf can't CRLF-ify them).
+  foreach ($hook in @("post-checkout", "post-commit", "pre-push")) {
+    Copy-Item -Force (Join-Path $InstallDir "hooks\$hook") (Join-Path $hookDir $hook)
+  }
 }
 
 Write-Host "Done. Run 'spannercg census' and 'spannercg index --store-source' inside each repo."

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Only run on branch checkouts ($3 = 1), skip single-file checkouts ($3 = 0)
+if [ "${3:-1}" = "1" ]; then
+  spannercg sync
+fi
