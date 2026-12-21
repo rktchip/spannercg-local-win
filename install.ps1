@@ -100,16 +100,23 @@ function Rule([string]$title) {
   }
 }
 
-# Banner - boxed, gradient title
+# Banner - retro 3D block-font logo. Art is base64-embedded (UTF-8) so the
+# script source stays pure ASCII: gradient face rows, a cast-shadow band
+# (dark shade-block chars, offset right), and a floor gradient. Width <= 57 cols - never
+# wraps in an 80-col console.
+$faceB64 = "IOKWiOKWiOKWiOKWiCDilojilojilojiloggICDilojilojiloggIOKWiCAgIOKWiCDiloggICDilogg4paI4paI4paI4paI4paIIOKWiOKWiOKWiOKWiCAgIOKWiOKWiOKWiOKWiCAg4paI4paI4paI4paICuKWiCAgICAg4paIICAg4paIIOKWiCAgIOKWiCDilojiloggIOKWiCDilojiloggIOKWiCDiloggICAgIOKWiCAgIOKWiCDiloggICAgIOKWiCAgICAKIOKWiOKWiOKWiCAg4paI4paI4paI4paIICDilojilojilojilojilogg4paIIOKWiCDilogg4paIIOKWiCDilogg4paI4paI4paI4paIICDilojilojilojiloggIOKWiCAgICAg4paIICDilojilogKICAgIOKWiCDiloggICAgIOKWiCAgIOKWiCDiloggIOKWiOKWiCDiloggIOKWiOKWiCDiloggICAgIOKWiCDiloggICDiloggICAgIOKWiCAgIOKWiArilojilojilojiloggIOKWiCAgICAg4paIICAg4paIIOKWiCAgIOKWiCDiloggICDilogg4paI4paI4paI4paI4paIIOKWiCAg4paIICAg4paI4paI4paI4paIICDilojilojilojilog="
+$shadowB64 = "ICAgICDilpHilpHilpHilpEg4paR4paR4paR4paRICAg4paR4paR4paRICDilpEgICDilpEg4paRICAg4paRIOKWkeKWkeKWkeKWkeKWkSDilpHilpHilpHilpEgICDilpHilpHilpHilpEgIOKWkeKWkeKWkeKWkQogICAg4paRICAgICDilpEgICDilpEg4paRICAg4paRIOKWkeKWkSAg4paRIOKWkeKWkSAg4paRIOKWkSAgICAg4paRICAg4paRIOKWkSAgICAg4paRICAgIAogICAgIOKWkeKWkeKWkSAg4paR4paR4paR4paRICDilpHilpHilpHilpHilpEg4paRIOKWkSDilpEg4paRIOKWkSDilpEg4paR4paR4paR4paRICDilpHilpHilpHilpEgIOKWkSAgICAg4paRICDilpHilpHilpEKICAgICAgICDilpEg4paRICAgICDilpEgICDilpEg4paRICDilpHilpEg4paRICDilpHilpEg4paRICAgICDilpEg4paRICAg4paRICAgICDilpEgICDilpEKICAgIOKWkeKWkeKWkeKWkSAg4paRICAgICDilpEgICDilpEg4paRICAg4paRIOKWkSAgIOKWkSDilpHilpHilpHilpHilpEg4paRICDilpEgICDilpHilpHilpHilpEgIOKWkeKWkeKWkeKWkQ=="
+$floorB64 = "4paR4paS4paT4paI4paI4paI4paT4paS4paR4paR4paS4paT4paI4paI4paI4paT4paS4paR4paR4paS4paT4paI4paI4paI4paT4paS4paR"
+$utf8 = [System.Text.Encoding]::UTF8
+$faceRows = $utf8.GetString([Convert]::FromBase64String($faceB64)) -split "`n"
+$shadowRows = $utf8.GetString([Convert]::FromBase64String($shadowB64)) -split "`n"
+$floorRow = $utf8.GetString([Convert]::FromBase64String($floorB64))
 Write-Host ""
-$bw = 64
-$inner = $bw - 2
-$l1 = "  S P A N N E R C G   |   L O C A L - W I N"
-$l2 = "   node:sqlite code graph - no Docker / no WSL2 / no Spanner"
-Write-Host ((C 35 $TL) + (C 35 ([string]$HZ * $inner)) + (C 35 $TR))
-Write-Host ((C 35 $VT2) + (Grad $l1) + (" " * ([math]::Max(0, $inner - (VisLen $l1)))) + (C 35 $VT2))
-Write-Host ((C 35 $VT2) + (C 37 (PadBox $l2 $inner)) + (C 35 $VT2))
-Write-Host ((C 35 $BL) + (C 35 ([string]$HZ * $inner)) + (C 35 $BR))
+foreach ($r in $faceRows) { Write-Host (Grad $r) }
+foreach ($r in $shadowRows) { Write-Host (C 238 $r) }
+Write-Host (C 90 $floorRow)
+Write-Host ""
+Write-Host (C 37 "   node:sqlite code graph for Windows - no Docker / no WSL2 / no Spanner")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
