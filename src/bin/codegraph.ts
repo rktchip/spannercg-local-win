@@ -3931,6 +3931,52 @@ program
     info('Graph auto-syncs on branch checkout, commit, and push.');
   });
 
+program
+  .command('unhooks [path]')
+  .description('Remove the SpannerCG git hooks (post-checkout, post-commit, pre-push) from a repo')
+  .action((pathArg?: string) => {
+    const start = path.resolve(pathArg ?? process.cwd());
+    let dir = start;
+    let gitDir: string | null = null;
+    for (;;) {
+      const candidate = path.join(dir, '.git');
+      if (fs.existsSync(candidate)) { gitDir = candidate; break; }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    if (!gitDir) {
+      error(`No git repository found at ${start} (walked up for .git).`);
+      process.exitCode = 1;
+      return;
+    }
+    let hooksRoot = gitDir;
+    try {
+      if (fs.statSync(gitDir).isFile()) {
+        const g = fs.readFileSync(gitDir, 'utf8').match(/gitdir:\s*(.+)/)?.[1]?.trim();
+        if (g) hooksRoot = path.resolve(path.dirname(gitDir), g);
+      }
+    } catch { /* fall back to .git as a directory */ }
+    const hooksDst = path.join(hooksRoot, 'hooks');
+    if (!fs.existsSync(hooksDst)) {
+      info('No git hooks directory - nothing to remove.');
+      return;
+    }
+    const removed: string[] = [];
+    const kept: string[] = [];
+    for (const h of ['post-checkout', 'post-commit', 'pre-push']) {
+      const dst = path.join(hooksDst, h);
+      if (!fs.existsSync(dst)) continue;
+      let isSpanner = false;
+      try { isSpanner = fs.readFileSync(dst, 'utf8').includes('spannercg'); } catch { /* ignore */ }
+      if (isSpanner) { fs.unlinkSync(dst); removed.push(h); }
+      else kept.push(h);
+    }
+    if (removed.length) info(`Removed SpannerCG git hook(s): ${removed.join(', ')}`);
+    if (kept.length) info(`Kept (not SpannerCG hooks): ${kept.join(', ')}`);
+    if (!removed.length && !kept.length) info('No SpannerCG git hooks present - nothing to remove.');
+  });
+
 // ── Help layout: group commands by what the user is trying to do (maintainer
 // request). Groups render in the order first encountered over registration
 // order, which here reads as the user journey: set up → index → explore.

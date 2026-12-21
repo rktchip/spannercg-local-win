@@ -32,7 +32,7 @@ What the installer does:
 2. Clones and builds this repo into %LOCALAPPDATA%\spannercg-local-win and links the spannercg CLI globally.
 3. Shows a checkbox menu of agents to configure (Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity, Kiro). Nothing is forced: detected agents are only pre-checked, undetected ones stay selectable for manual picks, and every box can be unchecked — a re-run with a box unchecked removes that agent's wiring. Headless runs take `-Agents claude,codex` / `-Agents all` / `-Agents none`; the no-TTY default is the detected set (Antigravity fallback on a fresh machine).
 4. Configures the selected agents with the upstream installer (`spannercg install -t ... -l global -y`); Antigravity additionally gets the `agy` CLI (if missing) and the code-graph plugin.
-5. Re-running with a box unchecked REMOVES that agent's wiring (`spannercg uninstall --keep-cli` + `agy plugin uninstall spannercg`) — sibling servers in shared configs are never touched.
+5. Re-running with a box unchecked REMOVES that agent's wiring (`spannercg uninstall --keep-cli` + `agy plugin uninstall spannercg`) — sibling servers in shared configs are never touched. Unchecking **all** boxes offers a complete removal (y/N prompt, or `-Uninstall` headless): CLI package, machine config, registry, and the clone.
 6. Writes the sqlite machine config to %APPDATA%\spannercg\config.json, and copies the post-checkout / post-commit / pre-push hooks when `-RepoPath` is given.
 
 ### On a fresh PC — what's left for you
@@ -71,8 +71,10 @@ preserved) into `<repo>\.git\hooks\`:
 - `post-commit` — every commit runs `spannercg sync`
 - `pre-push` — every push runs `spannercg sync`
 
-`spannercg hooks C:\path\to\other-repo` works from anywhere. The installer
-route also exists — `& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1"
+`spannercg hooks C:\path\to\other-repo` works from anywhere. Remove them
+again with `spannercg unhooks` (same path rules; only SpannerCG hooks are
+touched — foreign hooks are kept and reported). The installer route also
+exists — `& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1"
 -RepoPath "C:\path\to\your-repo"` — for wiring hooks during a fresh install.
 
 Switching between branches such as development and production in a single
