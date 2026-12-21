@@ -21,10 +21,11 @@ curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/in
 
 What the installer does:
 1. Verifies git and node (>= 22.16) are installed.
-2. Installs Google Antigravity CLI (agy) if missing and adds %LOCALAPPDATA%\agy\bin to your user PATH.
-3. Clones and builds this repo into %LOCALAPPDATA%\spannercg-local-win and links the spannercg CLI globally.
-4. Installs the Antigravity code-graph plugin (spannercg/plugin).
-5. Registers spannercg inside %USERPROFILE%\.gemini\config\mcp_config.json using absolute Windows paths without overwriting existing servers (shared by Antigravity App, IDE UI, and agy CLI), and writes the sqlite machine config to %APPDATA%\spannercg\config.json.
+2. Clones and builds this repo into %LOCALAPPDATA%\spannercg-local-win and links the spannercg CLI globally.
+3. Shows a checkbox menu of agents to configure (Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity, Kiro — detected ones pre-checked, Hermes opt-in only). Headless runs take `-Agents claude,codex` / `-Agents all` / `-Agents none`; the default is Antigravity.
+4. Configures the selected agents with the upstream installer (`spannercg install -t ... -l global -y`); Antigravity additionally gets the `agy` CLI (if missing) and the code-graph plugin.
+5. Re-running with a box unchecked REMOVES that agent's wiring (`spannercg uninstall --keep-cli` + `agy plugin uninstall spannercg`) — sibling servers in shared configs are never touched.
+6. Writes the sqlite machine config to %APPDATA%\spannercg\config.json, and copies the post-checkout / post-commit / pre-push hooks when `-RepoPath` is given.
 
 ### On a fresh PC — what's left for you
 

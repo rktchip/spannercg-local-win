@@ -1,7 +1,10 @@
 param(
   [string]$RepoUrl = "https://github.com/rktchip/spannercg-local-win.git",
   [string]$InstallDir = "$env:LOCALAPPDATA\spannercg-local-win",
-  [string]$RepoPath = ""
+  [string]$RepoPath = "",
+  # Comma-separated agent ids (claude,cursor,codex,opencode,hermes,gemini,antigravity,kiro),
+  # "all", or "none". Empty = interactive checkbox menu (TTY) or the default (antigravity).
+  [string]$Agents = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,6 +16,7 @@ $ErrorActionPreference = "Stop"
 # redirected or NO_COLOR is set.
 # ============================================================================
 $ESC = [char]0x1B
+$EOL = $ESC + "[K"
 $script:VT = $false
 try {
   # Render Unicode (shade glyphs) correctly even when output is piped/redirected;
@@ -36,21 +40,17 @@ function C([int]$code, [string]$s) {
   if ($script:VT) { return "$ESC[${code}m$s$ESC[0m" } else { return $s }
 }
 # Shade + box glyphs (0x2588 solid, 0x2593 dark, 0x2592 med, 0x2591 light,
-# 0x250c/0x2510/0x2514/0x2518 box corners, 0x2500 horizontal, 0x2502 vertical,
-# 0x2714 check)
+# 0x2500 horizontal, 0x2714 check, 0x2612 ballot x, 0x2610 ballot empty)
 $SOLID = [string][char]0x2588
 $DARK  = [string][char]0x2593
 $MED   = [string][char]0x2592
 $LIGHT = [string][char]0x2591
-$TL = [string][char]0x250C
-$TR = [string][char]0x2510
-$BL = [string][char]0x2514
-$BR = [string][char]0x2518
 $HZ = [string][char]0x2500
-$VT2 = [string][char]0x2502
 $CHECK = [string][char]0x2714
+$BOXX = [string][char]0x2612
+$BOXO = [string][char]0x2610
 
-$TotalSteps = 7
+$TotalSteps = 8
 $BarW = 22
 function Show-Step {
   param([int]$Index, [string]$Label, [string]$Status, [int]$StatusColor = 32)
@@ -85,8 +85,17 @@ function Require-Command([string]$Name, [string]$Hint) {
     throw "Missing required command '$Name'. $Hint"
   }
 }
+# Native commands run through cmd /c with stderr fully suppressed: under
+# $ErrorActionPreference=Stop, ANY native stderr reaching PowerShell becomes
+# an error record and aborts the script on warning lines. $LASTEXITCODE is
+# checked explicitly. Calls whose output should stay visible run unredirected
+# (unredirected native stderr only displays; it never throws).
+function Run-Cmd([string]$cmdline) {
+  & cmd /c $cmdline
+  return $LASTEXITCODE
+}
 
-# -- 1 - prerequisites -------------------------------------------------------
+# -- 1 - prerequisites --------------------------------------------------------
 Require-Command "git" "Install Git for Windows first."
 Require-Command "node" "Install Node.js 22.16+ first."
 $nodeVer = (& node -p "process.versions.node").Trim()
@@ -95,72 +104,212 @@ if ([version]$nodeVer -lt [version]"22.16.0") {
 }
 Show-Step 1 "git + node >= 22.16" "OK (node $nodeVer)"
 
-# -- 2 - Antigravity CLI (agy) ------------------------------------------------
-$agyBin = "$env:LOCALAPPDATA\agy\bin"
-$agyStatus = "already present"
-if (-not (Get-Command "agy" -ErrorAction SilentlyContinue)) {
-  if (-not (Test-Path "$agyBin\agy.exe")) {
-    # Official Antigravity CLI installer (antigravity.google/docs/getting-started).
-    $agyStatus = "installing..."
-    Show-Step 2 "Antigravity CLI (agy)" $agyStatus 33
-    irm https://antigravity.google/cli/install.ps1 | iex
-    $agyStatus = "installed"
-  }
-  $env:Path = "$agyBin;$env:Path"
-  $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-  if ($userPath -notlike "*$agyBin*") {
-    [Environment]::SetEnvironmentVariable("Path", "$agyBin;$userPath", "User")
-  }
-}
-Show-Step 2 "Antigravity CLI (agy)" $agyStatus
-
-# -- 3 - clone / update the repo ----------------------------------------------
-# Native commands run through cmd /c with stderr fully suppressed: under
-# $ErrorActionPreference=Stop, ANY native stderr reaching PowerShell (even
-# merged with 2>&1) becomes an error record and aborts the script on warning
-# lines. $LASTEXITCODE is checked explicitly after each call.
+# -- 2 - clone / update the repo ------------------------------------------------
 if (Test-Path "$InstallDir\.git") {
-  & cmd /c "git -C `"$InstallDir`" pull --ff-only >nul 2>&1"
-  if ($LASTEXITCODE -ne 0) { throw "git pull failed in $InstallDir (exit $LASTEXITCODE)" }
+  $rc = Run-Cmd "git -C `"$InstallDir`" pull --ff-only >nul 2>&1"
+  if ($rc -ne 0) { throw "git pull failed in $InstallDir (exit $rc)" }
   $repoStatus = "updated (pull --ff-only)"
 } else {
-  & cmd /c "git clone `"$RepoUrl`" `"$InstallDir`" >nul 2>&1"
-  if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit $LASTEXITCODE)" }
+  $rc = Run-Cmd "git clone `"$RepoUrl`" `"$InstallDir`" >nul 2>&1"
+  if ($rc -ne 0) { throw "git clone failed (exit $rc)" }
   $repoStatus = "cloned"
 }
-Show-Step 3 "repo (clone/update)" $repoStatus 36
+Show-Step 2 "repo (clone/update)" $repoStatus 36
 
-# -- 4 - build + link the CLI --------------------------------------------------
+# -- 3 - build + link the CLI ----------------------------------------------------
 Push-Location $InstallDir
 try {
-  & cmd /c "npm ci >nul 2>&1"
-  if ($LASTEXITCODE -ne 0) { throw "npm ci failed (exit $LASTEXITCODE)" }
-  & cmd /c "npm run build >nul 2>&1"
-  if ($LASTEXITCODE -ne 0) { throw "npm run build failed (exit $LASTEXITCODE)" }
-  & cmd /c "npm link >nul 2>&1"
-  if ($LASTEXITCODE -ne 0) { throw "npm link failed (exit $LASTEXITCODE)" }
+  $rc = Run-Cmd "npm ci >nul 2>&1"
+  if ($rc -ne 0) { throw "npm ci failed (exit $rc)" }
+  $rc = Run-Cmd "npm run build >nul 2>&1"
+  if ($rc -ne 0) { throw "npm run build failed (exit $rc)" }
+  $rc = Run-Cmd "npm link >nul 2>&1"
+  if ($rc -ne 0) { throw "npm link failed (exit $rc)" }
 } finally {
   Pop-Location
 }
-Show-Step 4 "npm ci + build + link" "spannercg linked"
+Show-Step 3 "npm ci + build + link" "spannercg linked"
 
-# -- 5 - Antigravity plugin (graceful on re-runs) ------------------------------
-& agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin
+# -- 4 - agent selection (checkbox menu) ------------------------------------------
+# Target table mirrors the upstream installer registry (src/installer/targets).
+# Detection seeds the menu's defaults; Hermes is opt-in only (never
+# pre-checked, even when detected).
+$userHome = $env:USERPROFILE
+$targets = @(
+  [pscustomobject]@{ Id = "claude";      Name = "Claude Code";     Detected = ((Test-Path "$userHome\.claude") -or (Test-Path "$userHome\.claude.json") -or [bool](Get-Command claude -ErrorAction SilentlyContinue)) }
+  [pscustomobject]@{ Id = "cursor";      Name = "Cursor";          Detected = ((Test-Path "$userHome\.cursor") -or [bool](Get-Command cursor -ErrorAction SilentlyContinue)) }
+  [pscustomobject]@{ Id = "codex";       Name = "Codex CLI";       Detected = ((Test-Path "$userHome\.codex") -or [bool](Get-Command codex -ErrorAction SilentlyContinue)) }
+  [pscustomobject]@{ Id = "opencode";    Name = "opencode";        Detected = ((Test-Path "$userHome\.config\opencode") -or (Test-Path "$userHome\.opencode") -or [bool](Get-Command opencode -ErrorAction SilentlyContinue)) }
+  [pscustomobject]@{ Id = "hermes";      Name = "Hermes Agent";    Detected = ((Test-Path "$userHome\.hermes") -or [bool](Get-Command hermes -ErrorAction SilentlyContinue)); OptIn = $true }
+  [pscustomobject]@{ Id = "gemini";      Name = "Gemini CLI";      Detected = ((Test-Path "$userHome\.gemini") -or [bool](Get-Command gemini -ErrorAction SilentlyContinue)) }
+  [pscustomobject]@{ Id = "antigravity"; Name = "Antigravity";     Detected = ((Test-Path "$userHome\.gemini\config") -or (Test-Path "$userHome\.gemini\antigravity") -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")); Always = $true }
+  [pscustomobject]@{ Id = "kiro";        Name = "Kiro";            Detected = ((Test-Path "$userHome\.kiro") -or [bool](Get-Command kiro -ErrorAction SilentlyContinue)) }
+)
+foreach ($t in $targets) { if (-not ($t.PSObject.Properties["OptIn"])) { $t | Add-Member -NotePropertyName OptIn -NotePropertyValue $false } }
+foreach ($t in $targets) { if (-not ($t.PSObject.Properties["Always"])) { $t | Add-Member -NotePropertyName Always -NotePropertyValue $false } }
+
+function Resolve-AgentSelection {
+  param([string]$Spec)
+  $ids = @($targets | ForEach-Object { $_.Id })
+  if ($Spec.Trim() -eq "") {
+    # Non-interactive default: Antigravity only (the historical behavior).
+    return @("antigravity")
+  }
+  if ($Spec.Trim().ToLower() -eq "all") { return $ids }
+  if ($Spec.Trim().ToLower() -eq "none") { return @() }
+  $want = $Spec.Split(",") | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ }
+  $unknown = $want | Where-Object { $ids -notcontains $_ }
+  if ($unknown) { throw "Unknown agent id(s): $($unknown -join ', '). Known: $($ids -join ', ')." }
+  return @($want | Select-Object -Unique)
+}
+
+function Show-AgentMenu {
+  # Returns the selected ids. Interactive checkbox list (ReadKey) when stdin
+  # is a real console; otherwise the -Agents spec / default is used by the
+  # caller (this function is only invoked on a TTY).
+  $n = $targets.Count
+  $checked = New-Object "bool[]" $n
+  for ($i = 0; $i -lt $n; $i++) {
+    $checked[$i] = ($targets[$i].Always -or ($targets[$i].Detected -and -not $targets[$i].OptIn))
+  }
+  $cursor = 0
+  $top = [Console]::CursorTop
+  Write-Host (C 36 "Select agents to configure" + (C 90 "  (space: toggle, a: all, n: none, enter: OK, esc: cancel)"))
+  $render = {
+    [Console]::SetCursorPosition(0, $top + 1)
+    for ($i = 0; $i -lt $n; $i++) {
+      $box = if ($checked[$i]) { C 32 $BOXX } else { C 90 $BOXO }
+      $mark = if ($i -eq $cursor) { C 33 ">" } else { " " }
+      $hint = ""
+      if ($targets[$i].Detected) { $hint = C 90 "(detected)" }
+      if ($targets[$i].OptIn) { $hint = (C 33 "(opt-in)") + $(if ($targets[$i].Detected) { " " + (C 90 "(detected)") } else { "" }) }
+      $line = "  {0} {1} {2,-16} {3}" -f $mark, $box, $targets[$i].Name, $hint
+      Write-Host ($line + $EOL)
+    }
+  }
+  & $render
+  while ($true) {
+    $key = [Console]::ReadKey($true)
+    switch ($key.Key) {
+      "UpArrow"   { if ($cursor -gt 0) { $cursor-- }; & $render }
+      "DownArrow" { if ($cursor -lt ($n - 1)) { $cursor++ }; & $render }
+      # NOTE: the space key's ConsoleKey is "Spacebar", not "Space".
+      "Spacebar" { $checked[$cursor] = -not $checked[$cursor]; & $render }
+      "A"         { for ($i = 0; $i -lt $n; $i++) { $checked[$i] = $true }; & $render }
+      "N"         { for ($i = 0; $i -lt $n; $i++) { $checked[$i] = $false }; & $render }
+      "Enter"     {
+        $sel = @()
+        for ($i = 0; $i -lt $n; $i++) { if ($checked[$i]) { $sel += $targets[$i].Id } }
+        # Move the cursor below the menu before returning.
+        [Console]::SetCursorPosition(0, $top + 1 + $n)
+        return $sel
+      }
+      "Escape"    { throw "Cancelled at the agent menu - nothing was changed." }
+    }
+  }
+}
+
+if ($Agents.Trim() -ne "") {
+  $selected = Resolve-AgentSelection $Agents
+  $menuMode = "-Agents spec"
+} elseif (-not [Console]::IsInputRedirected) {
+  try {
+    $selected = Show-AgentMenu
+    $menuMode = "menu"
+  } catch [System.Management.Automation.MethodInvocationException] {
+    # ReadKey unavailable after all - fall back to the default.
+    $selected = Resolve-AgentSelection ""
+    $menuMode = "default (no console input)"
+  }
+} else {
+  $selected = Resolve-AgentSelection ""
+  $menuMode = "default (non-interactive)"
+}
+$selectedNames = if ($selected.Count) { ($selected | ForEach-Object { ($targets | Where-Object Id -eq $_).Name }) -join ", " } else { "none" }
+Show-Step 4 "agent selection ($menuMode)" $selectedNames 36
+
+# -- 5 - install for the selected agents ------------------------------------------
+$agentStatus = @{}
+foreach ($t in $targets) { $agentStatus[$t.Id] = "skipped" }
+if ($selected.Count -gt 0) {
+  $idList = $selected -join ","
+  # -y: skip the "Install the spannercg CLI on your PATH?" + location prompts
+  # (this script always npm-links the CLI right before; explicit -t/-l win).
+  spannercg install -t $idList -l global -y
+  if ($LASTEXITCODE -ne 0) { throw "spannercg install failed (exit $LASTEXITCODE)" }
+  foreach ($id in $selected) { $agentStatus[$id] = "installed" }
+  Show-Step 5 "install: spannercg install" "$($selected.Count) agent(s)"
+} else {
+  Show-Step 5 "install: spannercg install" "none selected" 90
+}
+
+# -- 6 - remove deselected agents (re-run with a box unchecked) ---------------------
+$deselected = @($targets | ForEach-Object { $_.Id } | Where-Object { $selected -notcontains $_ })
+if ($deselected.Count -gt 0) {
+  $deselectList = $deselected -join ","
+  # --keep-cli: this script manages the CLI via npm link — never let the
+  # uninstaller prompt for (or remove) the global package. -y: non-interactive.
+  spannercg uninstall -t $deselectList -l global --keep-cli -y
+  if ($LASTEXITCODE -ne 0) { throw "spannercg uninstall failed (exit $LASTEXITCODE)" }
+  foreach ($id in $deselected) { $agentStatus[$id] = "removed" }
+  Show-Step 6 "remove deselected agents" "$($deselected.Count) checked out" 33
+} else {
+  Show-Step 6 "remove deselected agents" "nothing to remove" 90
+}
+
+# -- 7 - Antigravity extras (agy CLI + plugin) ---------------------------------------
 $pluginDir = "$env:USERPROFILE\.gemini\config\plugins\spannercg"
 $pluginNote = $null
-if (-not (Test-Path "$pluginDir\plugin.json")) {
-  throw "agy plugin install failed - the spannercg plugin is not present under $pluginDir."
-}
-if ($LASTEXITCODE -ne 0) {
-  # Cosmetic on re-runs: the already-installed plugin folder is held open by
-  # a running Antigravity, so the in-place replace fails. Old copy stays valid.
-  $pluginNote = "plugin update was skipped (folder locked by a running Antigravity); the installed plugin remains in place"
-  Show-Step 5 "Antigravity plugin" "already installed (note in summary)" 33
+if ($selected -contains "antigravity") {
+  $agyBin = "$env:LOCALAPPDATA\agy\bin"
+  $agyStatus = "already present"
+  if (-not (Get-Command "agy" -ErrorAction SilentlyContinue)) {
+    if (-not (Test-Path "$agyBin\agy.exe")) {
+      # Official Antigravity CLI installer (antigravity.google/docs/getting-started).
+      $agyStatus = "installing..."
+      Write-Host (C 33 "  installing Antigravity CLI (agy)...")
+      irm https://antigravity.google/cli/install.ps1 | iex
+      $agyStatus = "installed"
+    }
+    $env:Path = "$agyBin;$env:Path"
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($userPath -notlike "*$agyBin*") {
+      [Environment]::SetEnvironmentVariable("Path", "$agyBin;$userPath", "User")
+    }
+  }
+  & agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin
+  if (-not (Test-Path "$pluginDir\plugin.json")) {
+    throw "agy plugin install failed - the spannercg plugin is not present under $pluginDir."
+  }
+  if ($LASTEXITCODE -ne 0) {
+    # Cosmetic on re-runs: the already-installed plugin folder is held open by
+    # a running Antigravity, so the in-place replace fails. Old copy stays valid.
+    $pluginNote = "plugin update was skipped (folder locked by a running Antigravity); the installed plugin remains in place"
+    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin locked-note" 33
+  } else {
+    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin installed"
+  }
 } else {
-  Show-Step 5 "Antigravity plugin" "installed"
+  # Box unchecked on a re-run: remove the plugin too (MCP wiring was already
+  # removed by the uninstall step above).
+  $pluginRemoved = $false
+  if ((Get-Command "agy" -ErrorAction SilentlyContinue) -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")) {
+    $env:Path = "$env:LOCALAPPDATA\agy\bin;$env:Path"
+    $pl = (& cmd /c "agy plugin list 2>nul") -join "`n"
+    if ($pl -match "spannercg") {
+      Run-Cmd "agy plugin uninstall spannercg >nul 2>&1" | Out-Null
+      $pluginRemoved = $true
+    }
+  }
+  if ($pluginRemoved) {
+    $agentStatus["antigravity"] = "removed"
+    Show-Step 7 "Antigravity extras" "agy plugin uninstalled" 33
+  } else {
+    Show-Step 7 "Antigravity extras" "not selected (no plugin present)" 90
+  }
 }
 
-# -- 6 - machine config (sqlite backend) ---------------------------------------
+# -- 8 - machine config (sqlite backend) + repo hooks --------------------------------
 # Written WITHOUT a BOM: the CLI's JSON.parse rejects BOM-prefixed files.
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $dataDir = "$env:APPDATA\spannercg"
@@ -171,41 +320,6 @@ $cfg = [ordered]@{
 }
 $cfgPath = Join-Path $dataDir "config.json"
 [System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
-Show-Step 6 "machine config (sqlite)" $cfgPath 36
-
-# -- 7 - global MCP registration (+ optional repo hooks) -----------------------
-$mcpPath = "$env:USERPROFILE\.gemini\config\mcp_config.json"
-New-Item -ItemType Directory -Force -Path (Split-Path $mcpPath) | Out-Null
-$mcpRaw = Get-Content $mcpPath -Raw -ErrorAction SilentlyContinue
-if ($mcpRaw -and $mcpRaw.Trim()) {
-  try {
-    $mcp = $mcpRaw | ConvertFrom-Json
-  } catch {
-    $mcp = [pscustomobject]@{}
-  }
-} else {
-  $mcp = [pscustomobject]@{}
-}
-if (-not ($mcp -is [System.Management.Automation.PSCustomObject])) {
-  $mcp = [pscustomobject]@{}
-}
-if (-not $mcp.PSObject.Properties["mcpServers"]) {
-  $mcp | Add-Member -NotePropertyName "mcpServers" -NotePropertyValue ([pscustomobject]@{})
-}
-$nodeExe = (Get-Command "node").Source
-# The built MCP server entry: the CLI bin driven in stdio MCP mode
-# (same shape as plugin/mcp.json: serve --mcp).
-$entryJs = (Resolve-Path (Join-Path $InstallDir "dist\bin\codegraph.js")).Path
-$serverEntry = [pscustomobject]@{
-  command = $nodeExe
-  args    = @($entryJs, "serve", "--mcp")
-}
-if ($mcp.mcpServers.PSObject.Properties["spannercg"]) {
-  $mcp.mcpServers.spannercg = $serverEntry
-} else {
-  $mcp.mcpServers | Add-Member -NotePropertyName "spannercg" -NotePropertyValue $serverEntry
-}
-[System.IO.File]::WriteAllText($mcpPath, ($mcp | ConvertTo-Json -Depth 10), $utf8NoBom)
 
 $hookStatus = "skipped (no -RepoPath)"
 if ($RepoPath -ne "") {
@@ -218,11 +332,13 @@ if ($RepoPath -ne "") {
   }
   $hookStatus = "3 hooks -> $RepoPath"
 }
-Show-Step 7 "MCP config + hooks" $hookStatus 36
+Show-Step 8 "config (sqlite) + hooks" "sqlite backend; hooks: $hookStatus" 36
 
-# -- summary --------------------------------------------------------------------
-function Ver([scriptblock]$cmd, [string]$fallback = "unknown") {
-  try { $v = (& $cmd 2>$null | Select-Object -First 1); if ($v) { return ([string]$v).Trim() } } catch { }
+# -- summary ------------------------------------------------------------------------
+function Ver([string]$cmdline, [string]$fallback = "unknown") {
+  # Via cmd /c: a native 2>$null redirect under $ErrorActionPreference=Stop
+  # would abort on any stderr line.
+  try { $v = (& cmd /c "$cmdline 2>nul" | Select-Object -First 1); if ($v) { return ([string]$v).Trim() } } catch { }
   return $fallback
 }
 $pluginVer = "unknown"
@@ -231,19 +347,25 @@ try { $pluginVer = (Get-Content "$pluginDir\plugin.json" -Raw | ConvertFrom-Json
 Write-Host ""
 Rule "SUMMARY"
 Write-Host ("  {0,-11} {1}" -f (C 36 "node"), $nodeVer)
-Write-Host ("  {0,-11} {1}" -f (C 36 "agy"), (Ver { agy --version }))
-Write-Host ("  {0,-11} {1}  {2}" -f (C 36 "spannercg"), (Ver { spannercg --version }), (C 90 $InstallDir))
-Write-Host ("  {0,-11} {1}  {2}" -f (C 36 "plugin"), $pluginVer, (C 90 $pluginDir))
+Write-Host ("  {0,-11} {1}" -f (C 36 "agy"), (Ver "agy --version"))
+Write-Host ("  {0,-11} {1}  {2}" -f (C 36 "spannercg"), (Ver "spannercg --version"), (C 90 $InstallDir))
+foreach ($t in $targets) {
+  $st = $agentStatus[$t.Id]
+  $col = 90
+  if ($st -eq "installed") { $col = 32 } elseif ($st -eq "removed") { $col = 33 }
+  $det = if ($t.Detected) { (C 90 "detected") } else { "" }
+  Write-Host ("  {0,-11} {1}  {2}" -f (C 36 $t.Id), (C $col $st), $det)
+}
+if ($pluginNote) { Write-Host ("  {0,-11} {1}" -f (C 33 "note"), (C 33 $pluginNote)) }
 Write-Host ("  {0,-11} {1}  {2}" -f (C 36 "config"), (C 32 "backend: sqlite"), (C 90 $cfgPath))
 Write-Host ("  {0,-11} {1}" -f (C 36 "data dir"), (C 90 (Join-Path $dataDir "sqlite")))
-Write-Host ("  {0,-11} {1}" -f (C 36 "MCP entry"), (C 90 $mcpPath))
-if ($pluginNote) { Write-Host ("  {0,-11} {1}" -f (C 33 "note"), (C 33 $pluginNote)) }
 Write-Host ""
 Rule "NEXT"
-Write-Host ("  1. sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app)"))
-Write-Host ("  2. restart Antigravity if it was open during install (reloads mcp_config.json)")
+Write-Host ("  1. sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app, if selected)"))
+Write-Host ("  2. restart the agent(s) you configured so they reload MCP config")
 Write-Host ("  3. per repo:     " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index --store-source"))
 Write-Host ("  4. git hooks:    " + (C 90 '& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath C:\path\to\your-repo'))
+Write-Host ("  5. re-run with a box unchecked to remove that agent's wiring")
 Write-Host ""
 Write-Host ((C 32 ([string]$CHECK)) + (C 32 " Done - everything is local node:sqlite. No server, no Docker.") )
 Write-Host ""
