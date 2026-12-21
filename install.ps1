@@ -90,7 +90,7 @@ $art = if ($script:VT) {
 Write-Host ""
 foreach ($r in ($art -split "`n")) { Write-Host $r }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21g rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21h rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -456,7 +456,7 @@ $n = 1
 foreach ($nl in $nextMain) { Write-Host ("  {0}. {1}" -f $n, $nl); $n++ }
 Write-Host ""
 Write-Host ("  " + (C 36 "optional - git hooks:") + (C 90 " auto-refresh the graph on checkout / commit / push"))
-Write-Host ("  " + (C 90 'run:  & "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath C:\path\to\repo'))
+Write-Host ("  " + (C 33 "spannercg hooks") + (C 90 "  inside a repo   (or:  spannercg hooks C:\path\to\repo)"))
 Write-Host ("  " + (C 90 "(copies 3 hooks into that repo's .git\hooks - local only; GitHub is not involved)"))
 Write-Host ""
 Write-Host ((C 32 ([string]$CHECK)) + (C 32 " Done - everything is local node:sqlite. No server, no Docker.") )

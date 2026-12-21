@@ -57,25 +57,23 @@ For compiler-verified symbol edges instead of name matching, pass `--scip path\t
 
 ## Auto-Sync on Git Events
 
-`irm ... | iex` cannot pass script parameters — for hooks, run the installed
-copy directly. PowerShell:
+Shortest form — the `spannercg` CLI is on PATH after install:
 
 ```powershell
-& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1" -RepoPath "C:\path\to\your-repo"
+cd C:\path\to\your-repo
+spannercg hooks
 ```
 
-CMD:
-
-```bat
-powershell -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\spannercg-local-win\install.ps1" -RepoPath "C:\path\to\your-repo"
-```
-
-That installs all three hook templates from `hooks/` into that repo's
-`.git/hooks/` (LF endings preserved):
+That copies the three hook templates (from this repo's `hooks/`, LF endings
+preserved) into `<repo>\.git\hooks\`:
 
 - `post-checkout` — branch checkouts (not single-file ones) run `spannercg sync`
 - `post-commit` — every commit runs `spannercg sync`
 - `pre-push` — every push runs `spannercg sync`
+
+`spannercg hooks C:\path\to\other-repo` works from anywhere. The installer
+route also exists — `& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1"
+-RepoPath "C:\path\to\your-repo"` — for wiring hooks during a fresh install.
 
 Switching between branches such as development and production in a single
 checkout refreshes that repo's graph automatically. Each project repo keeps

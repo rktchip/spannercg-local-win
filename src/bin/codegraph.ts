@@ -3877,6 +3877,60 @@ program
     console.log(packageJson.version);
   });
 
+program
+  .command('hooks [path]')
+  .description('Copy the git hooks (post-checkout, post-commit, pre-push) into a repo so the graph auto-syncs on checkout/commit/push')
+  .action((pathArg?: string) => {
+    // Resolve the repo: given path (walked up for .git), else cwd walked up.
+    const start = path.resolve(pathArg ?? process.cwd());
+    let dir = start;
+    let gitDir: string | null = null;
+    for (;;) {
+      const candidate = path.join(dir, '.git');
+      if (fs.existsSync(candidate)) { gitDir = candidate; break; }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    if (!gitDir) {
+      error(`No git repository found at ${start} (walked up for .git).`);
+      process.exitCode = 1;
+      return;
+    }
+    // .git may be a file (worktree/submodule): "gitdir: <path>".
+    let hooksRoot = gitDir;
+    try {
+      if (fs.statSync(gitDir).isFile()) {
+        const g = fs.readFileSync(gitDir, 'utf8').match(/gitdir:\s*(.+)/)?.[1]?.trim();
+        if (g) hooksRoot = path.resolve(path.dirname(gitDir), g);
+      }
+    } catch { /* fall back to .git as a directory */ }
+    const hooksSrc = path.resolve(__dirname, '..', '..', 'hooks');
+    if (!fs.existsSync(hooksSrc)) {
+      error(`Hook templates not found at ${hooksSrc} (package incomplete?).`);
+      process.exitCode = 1;
+      return;
+    }
+    const hooksDst = path.join(hooksRoot, 'hooks');
+    fs.mkdirSync(hooksDst, { recursive: true });
+    const copied: string[] = [];
+    for (const h of ['post-checkout', 'post-commit', 'pre-push']) {
+      const src = path.join(hooksSrc, h);
+      if (!fs.existsSync(src)) continue;
+      const dst = path.join(hooksDst, h);
+      // Byte copy: LF endings land as-is (.gitattributes pins hooks/* to eol=lf).
+      fs.copyFileSync(src, dst);
+      copied.push(h);
+      try {
+        if (!fs.readFileSync(dst, 'utf8').includes('spannercg')) {
+          info(`Note: ${h} existed and was not a SpannerCG hook - it was replaced.`);
+        }
+      } catch { /* ignore */ }
+    }
+    info(`Installed ${copied.length} git hook(s) into ${hooksDst}: ${copied.join(', ')}`);
+    info('Graph auto-syncs on branch checkout, commit, and push.');
+  });
+
 // ── Help layout: group commands by what the user is trying to do (maintainer
 // request). Groups render in the order first encountered over registration
 // order, which here reads as the user journey: set up → index → explore.
