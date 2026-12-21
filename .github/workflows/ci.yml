@@ -10,6 +10,9 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # weekly: upstream drift check (rktchip fork)
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -103,3 +106,45 @@ jobs:
             omni-container.log
             omni-results.json
           if-no-files-found: ignore
+
+  # rktchip fork: the sqlite backend is Windows-native - prove the unit suite
+  # green on windows-latest (upstream CI only runs ubuntu).
+  test-windows:
+    name: Unit tests (windows-latest, Node 22)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build TypeScript & copy assets
+        run: npm run build
+
+      - name: Run unit test suite
+        run: npx vitest run --maxWorkers=2 --minWorkers=1
+
+  # rktchip fork: weekly drift report vs upstream (informational job; never
+  # fails the run - it exists so a human can spot upstream changes early).
+  upstream-check:
+    name: Upstream drift check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Report upstream drift
+        run: |
+          echo "=== our version ==="
+          curl -s https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/package.json | grep '"version"'
+          echo "=== latest upstream release ==="
+          curl -s https://api.github.com/repos/cloudspannerecosystem/spannercg/releases/latest | grep -E '"tag_name"|"published_at"' || echo "(no releases)"
+          echo "=== latest upstream commits ==="
+          curl -s "https://api.github.com/repos/cloudspannerecosystem/spannercg/commits?per_page=3" | grep -E '"sha"|"date"' | head -8

@@ -7,7 +7,9 @@ param(
   [string]$Agents = "",
   # Remove spannerCG completely (CLI + machine config + registry + clone) -
   # offered interactively when the menu ends with nothing selected.
-  [switch]$Uninstall
+  [switch]$Uninstall,
+  # Pin the repo ref (branch or tag) instead of main - e.g. -Ref v0.1.20-win.1.
+  [string]$Ref = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -136,13 +138,33 @@ Show-Step 1 "git + node >= 22.16" "OK (node $nodeVer)"
 
 # -- 2 - clone / update the repo ------------------------------------------------
 if (Test-Path "$InstallDir\.git") {
-  $rc = Run-Cmd "git -C `"$InstallDir`" pull --ff-only >nul 2>&1"
-  if ($rc -ne 0) { throw "git pull failed in $InstallDir (exit $rc)" }
-  $repoStatus = "updated (pull --ff-only)"
+  if ($Ref -ne "") {
+    $rc = Run-Cmd "git -C `"$InstallDir`" fetch -q origin `"$Ref`" >nul 2>&1"
+    if ($rc -ne 0) { throw "git fetch $Ref failed (exit $rc)" }
+    $rc = Run-Cmd "git -C `"$InstallDir`" checkout -q FETCH_HEAD >nul 2>&1"
+    if ($rc -ne 0) { throw "git checkout $Ref failed (exit $rc)" }
+    $repoStatus = "checked out $Ref"
+  } else {
+    # A previous -Ref run leaves a detached HEAD; return to the tracking branch.
+    Run-Cmd "git -C `"$InstallDir`" symbolic-ref -q HEAD >nul 2>&1" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      $rc = Run-Cmd "git -C `"$InstallDir`" checkout -q main >nul 2>&1"
+      if ($rc -ne 0) { throw "detached HEAD and 'main' checkout failed (exit $rc)" }
+    }
+    $rc = Run-Cmd "git -C `"$InstallDir`" pull --ff-only >nul 2>&1"
+    if ($rc -ne 0) { throw "git pull failed (exit $rc)" }
+    $repoStatus = "updated (pull --ff-only)"
+  }
 } else {
-  $rc = Run-Cmd "git clone `"$RepoUrl`" `"$InstallDir`" >nul 2>&1"
-  if ($rc -ne 0) { throw "git clone failed (exit $rc)" }
-  $repoStatus = "cloned"
+  if ($Ref -ne "") {
+    $rc = Run-Cmd "git clone --branch `"$Ref`" `"$RepoUrl`" `"$InstallDir`" >nul 2>&1"
+    if ($rc -ne 0) { throw "git clone $Ref failed (exit $rc)" }
+    $repoStatus = "cloned $Ref"
+  } else {
+    $rc = Run-Cmd "git clone `"$RepoUrl`" `"$InstallDir`" >nul 2>&1"
+    if ($rc -ne 0) { throw "git clone failed (exit $rc)" }
+    $repoStatus = "cloned"
+  }
 }
 Show-Step 2 "repo (clone/update)" $repoStatus 36
 

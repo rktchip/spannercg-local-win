@@ -166,7 +166,15 @@ export class LocalRegistryStore {
     const dbPath = path.join(dbDir, 'registry.db');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { DatabaseSync } = require('node:sqlite');
-    const db = wrapSqlite(new DatabaseSync(dbPath));
+    const raw = new DatabaseSync(dbPath);
+    // Mirror db/index.ts: busy_timeout FIRST (wait out a racing writer -
+    // e.g. an MCP query while a git hook syncs), then WAL + sane defaults.
+    // The shim's pragma() is a no-op, so these go through raw.exec().
+    raw.exec('PRAGMA busy_timeout = 5000');
+    raw.exec('PRAGMA foreign_keys = ON');
+    raw.exec('PRAGMA journal_mode = WAL');
+    raw.exec('PRAGMA synchronous = NORMAL');
+    const db = wrapSqlite(raw);
     db.exec(LOCAL_REGISTRY_DDL);
     return new LocalRegistryStore(db);
   }

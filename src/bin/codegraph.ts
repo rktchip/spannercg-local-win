@@ -3977,6 +3977,80 @@ program
     if (!removed.length && !kept.length) info('No SpannerCG git hooks present - nothing to remove.');
   });
 
+program
+  .command('doctor')
+  .description('Check this machine\'s SpannerCG local setup (node, sqlite+FTS5, config, registry, MCP wiring)')
+  .action(async () => {
+    const results: Array<[boolean, string]> = [];
+    const ok = (msg: string) => results.push([true, msg]);
+    const bad = (msg: string) => results.push([false, msg]);
+    // node >= 22.16
+    const parts = process.versions.node.split('.').map(Number);
+    const maj = parts[0] ?? 0;
+    const min = parts[1] ?? 0;
+    if (maj > 22 || (maj === 22 && min >= 16)) ok(`node ${process.versions.node} (>= 22.16)`);
+    else bad(`node ${process.versions.node} - need >= 22.16`);
+    // node:sqlite + FTS5
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { DatabaseSync } = require('node:sqlite');
+      const db = new DatabaseSync(':memory:');
+      db.exec('CREATE VIRTUAL TABLE f USING fts5(x)');
+      db.exec('DROP TABLE f');
+      db.close();
+      ok('node:sqlite + FTS5 available');
+    } catch (e: any) { bad(`node:sqlite/FTS5: ${e?.message ?? e}`); }
+    // machine config: BOM-free + parseable
+    let cfg: any = null;
+    try {
+      const { globalConfigPath, readGlobalConfig } = await import('../setup/global-config');
+      const p = globalConfigPath();
+      const buf = fs.readFileSync(p);
+      if (buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF) bad(`config has a UTF-8 BOM: ${p}`);
+      else ok(`config BOM-free: ${p}`);
+      cfg = readGlobalConfig();
+      ok(`config backend: ${cfg.backend ?? '(none)'}` + (cfg.backend === 'sqlite' && cfg.dbDir ? ` dbDir ${cfg.dbDir}` : ''));
+    } catch (e: any) { bad(`machine config: ${e?.message ?? e}`); }
+    // registry readable
+    try {
+      if (cfg?.backend === 'sqlite') {
+        const { LocalRegistryStore, defaultSqliteDbDir } = await import('../registry/local-registry');
+        const store = LocalRegistryStore.open(cfg.dbDir ?? defaultSqliteDbDir());
+        const repos = await store.listRepos();
+        store.close();
+        ok(`registry readable: ${repos.length} repo(s)`);
+      } else {
+        ok('backend is not sqlite - registry check skipped');
+      }
+    } catch (e: any) { bad(`registry: ${e?.message ?? e}`); }
+    // MCP wiring (Antigravity)
+    try {
+      const mcpPath = path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+      if (!fs.existsSync(mcpPath)) {
+        ok(`no mcp_config.json at ${mcpPath} (fine if Antigravity was not selected)`);
+      } else {
+        const j = JSON.parse(fs.readFileSync(mcpPath, 'utf8'));
+        const entry = j?.mcpServers?.spannercg;
+        if (!entry) bad('mcp_config.json parses but has no spannercg entry');
+        else {
+          const cmd = String(entry.command ?? '');
+          if (cmd && (path.isAbsolute(cmd) || cmd.endsWith('.js')) && fs.existsSync(cmd)) {
+            ok(`mcp_config.json: spannercg entry -> ${cmd} exists`);
+          } else {
+            ok(`mcp_config.json: spannercg entry (command "${cmd}" resolves via PATH)`);
+          }
+        }
+      }
+    } catch (e: any) { bad(`mcp_config.json: ${e?.message ?? e}`); }
+    let fails = 0;
+    for (const [good, msg] of results) {
+      if (good) console.log(`  \u2714 ${msg}`);
+      else { console.log(`  \u2716 ${msg}`); fails++; }
+    }
+    console.log(fails ? `\nDoctor: ${fails} problem(s) found.` : '\nDoctor: all checks passed.');
+    if (fails) process.exitCode = 1;
+  });
+
 // ── Help layout: group commands by what the user is trying to do (maintainer
 // request). Groups render in the order first encountered over registration
 // order, which here reads as the user journey: set up → index → explore.
