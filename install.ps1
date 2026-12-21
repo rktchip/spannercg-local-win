@@ -375,16 +375,23 @@ if ($selected -contains "antigravity") {
 }
 
 # -- 8 - machine config (sqlite backend) + repo hooks --------------------------------
-# Written WITHOUT a BOM: the CLI's JSON.parse rejects BOM-prefixed files.
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $dataDir = "$env:APPDATA\spannercg"
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-$cfg = [ordered]@{
-  backend = "sqlite"
-  dbDir   = (Join-Path $dataDir "sqlite")
-}
 $cfgPath = Join-Path $dataDir "config.json"
-[System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
+$dbDirPath = Join-Path $dataDir "sqlite"
+# Use the CLI's own setup (canonical path: writes the machine config AND
+# pre-creates the local registry). Fall back to a direct BOM-free JSON write
+# if the CLI call did not produce the registry. The sqlite machine config is
+# exactly {backend, dbDir} - there are no extra fields (global-config.ts).
+spannercg setup --backend sqlite --db-dir $dbDirPath | Out-Null
+if (Test-Path (Join-Path $dbDirPath "registry.db")) {
+  $cfgStatus = "sqlite backend (CLI setup)"
+} else {
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $cfg = [ordered]@{ backend = "sqlite"; dbDir = $dbDirPath }
+  [System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
+  $cfgStatus = "sqlite backend (fallback write)"
+}
 
 $hookStatus = "skipped (no -RepoPath)"
 if ($RepoPath -ne "") {
@@ -397,7 +404,7 @@ if ($RepoPath -ne "") {
   }
   $hookStatus = "3 hooks -> $RepoPath"
 }
-Show-Step 8 "config (sqlite) + hooks" "sqlite backend; hooks: $hookStatus" 36
+Show-Step 8 "config (sqlite) + hooks" "$cfgStatus; hooks: $hookStatus" 36
 
 # -- summary ------------------------------------------------------------------------
 function Ver([string]$cmdline, [string]$fallback = "unknown") {
