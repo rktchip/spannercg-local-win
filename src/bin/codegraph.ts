@@ -4051,6 +4051,65 @@ program
     if (fails) process.exitCode = 1;
   });
 
+program
+  .command('compact [path]')
+  .description('Checkpoint + VACUUM the local SQLite files (repo graph DB + registry) - run before copying/backing up a graph DB')
+  .action(async (pathArg?: string) => {
+    const fmt = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024).toFixed(1)} KB`);
+    const targets: Array<{ label: string; file: string }> = [];
+    // Repo graph DB: walk up for .git, then <repo>\.spannercg\spannercg.db.
+    let dir = path.resolve(pathArg ?? process.cwd());
+    let repoRoot: string | null = null;
+    for (;;) {
+      if (fs.existsSync(path.join(dir, '.git'))) { repoRoot = dir; break; }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    if (repoRoot) {
+      const g = path.join(repoRoot, '.spannercg', 'spannercg.db');
+      if (fs.existsSync(g)) targets.push({ label: 'graph DB', file: g });
+      else info(`No graph DB at ${g} - run 'spannercg index' first (nothing to compact there).`);
+    } else {
+      info('Not inside a git repo - checking the registry only.');
+    }
+    // Registry DB (sqlite backend only).
+    try {
+      const { readGlobalConfig } = await import('../setup/global-config');
+      const cfg = readGlobalConfig();
+      if (cfg.backend === 'sqlite') {
+        const { defaultSqliteDbDir } = await import('../registry/local-registry');
+        const r = path.join(cfg.dbDir ?? defaultSqliteDbDir(), 'registry.db');
+        if (fs.existsSync(r)) targets.push({ label: 'registry', file: r });
+      } else {
+        info(`Backend is ${cfg.backend ?? 'unset'} - registry compact skipped.`);
+      }
+    } catch (e: any) {
+      info(`Registry not reachable (${e?.message ?? e}) - skipping.`);
+    }
+    if (!targets.length) { info('Nothing to compact.'); return; }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DatabaseSync } = require('node:sqlite');
+    for (const t of targets) {
+      const before = fs.statSync(t.file).size;
+      const hadWal = fs.existsSync(t.file + '-wal');
+      const db = new DatabaseSync(t.file);
+      try {
+        // busy_timeout FIRST (wait out a racing writer), then checkpoint + vacuum.
+        db.exec('PRAGMA busy_timeout = 5000');
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        db.exec('VACUUM');
+      } catch (e: any) {
+        info(`${t.label}: compact failed (${e?.message ?? e}) - is Antigravity/sync holding it?`);
+        continue;
+      } finally {
+        try { db.close(); } catch { /* ignore */ }
+      }
+      const after = fs.statSync(t.file).size;
+      info(`${t.label}: ${fmt(before)} -> ${fmt(after)}${hadWal ? ' (WAL checkpointed)' : ''}`);
+    }
+  });
+
 // ── Help layout: group commands by what the user is trying to do (maintainer
 // request). Groups render in the order first encountered over registration
 // order, which here reads as the user journey: set up → index → explore.

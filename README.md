@@ -82,6 +82,19 @@ checkout refreshes that repo's graph automatically. Each project repo keeps
 its own separate SQLite graph file (`<repo>\.spannercg\spannercg.db`), tracked
 by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
 
+## Maintenance & pinning
+
+- `spannercg doctor` — one-shot health check: Node >= 22.16, a node:sqlite +
+  FTS5 probe, BOM-free machine config, registry.db readability, and the
+  `mcp_config.json` wiring. Exit code 1 on any failure.
+- `spannercg compact [path]` — `PRAGMA wal_checkpoint(TRUNCATE)` + `VACUUM`
+  on the repo graph DB (`<repo>\.spannercg\spannercg.db`) and the registry
+  (`%APPDATA%\spannercg\sqlite\registry.db`), printing before/after sizes.
+  Run it before copying or backing up a graph DB so no pending WAL frames.
+- `install.ps1 -Ref <branch|tag>` — pin the installer's repo ref (e.g. a
+  known-good tag) instead of `main`; a later plain run returns to the
+  default branch automatically before pulling.
+
 ## What "sqlite backend" means here
 
 The `spannercg` name stays across commands, config files, and MCP tools, so
