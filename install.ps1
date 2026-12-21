@@ -52,19 +52,29 @@ try {
 
 # Machine config — where spannercg actually reads it on Windows
 # (globalConfigDir(): %APPDATA%\spannercg, NOT ~/.config/spannercg).
+# Written WITHOUT a BOM: the CLI's JSON.parse rejects BOM-prefixed files.
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $dataDir = "$env:APPDATA\spannercg"
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $cfg = [ordered]@{
   backend = "sqlite"
   dbDir   = (Join-Path $dataDir "sqlite")
 }
-$cfg | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $dataDir "config.json")
+[System.IO.File]::WriteAllText((Join-Path $dataDir "config.json"), ($cfg | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
 
 $mcpPath = "$env:USERPROFILE\.gemini\config\mcp_config.json"
 New-Item -ItemType Directory -Force -Path (Split-Path $mcpPath) | Out-Null
-if (Test-Path $mcpPath) {
-  $mcp = Get-Content $mcpPath -Raw | ConvertFrom-Json
+$mcpRaw = Get-Content $mcpPath -Raw -ErrorAction SilentlyContinue
+if ($mcpRaw -and $mcpRaw.Trim()) {
+  try {
+    $mcp = $mcpRaw | ConvertFrom-Json
+  } catch {
+    $mcp = [pscustomobject]@{}
+  }
 } else {
+  $mcp = [pscustomobject]@{}
+}
+if (-not ($mcp -is [System.Management.Automation.PSCustomObject])) {
   $mcp = [pscustomobject]@{}
 }
 if (-not $mcp.PSObject.Properties["mcpServers"]) {
@@ -83,7 +93,7 @@ if ($mcp.mcpServers.PSObject.Properties["spannercg"]) {
 } else {
   $mcp.mcpServers | Add-Member -NotePropertyName "spannercg" -NotePropertyValue $serverEntry
 }
-$mcp | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 $mcpPath
+[System.IO.File]::WriteAllText($mcpPath, ($mcp | ConvertTo-Json -Depth 10), $utf8NoBom)
 
 if ($RepoPath -ne "") {
   $hookDir = Join-Path $RepoPath ".git\hooks"
