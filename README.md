@@ -19,6 +19,11 @@ CMD; this variant downloads the script and runs it through PowerShell:
 curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/install.ps1 -o "%TEMP%\spannercg-install.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\spannercg-install.ps1" && del "%TEMP%\spannercg-install.ps1"
 ```
 
+> **Just pushed and need the latest immediately?** `raw.githubusercontent.com`
+> can serve a CDN-cached copy for a few minutes. Append a dummy query string to
+> force a fresh fetch: `.../main/install.ps1?v=2`. The tagline's build stamp
+> (e.g. `[build 12-21e rktchip]`) shows which version actually ran.
+
 What the installer does:
 1. Verifies git and node (>= 22.16) are installed.
 2. Clones and builds this repo into %LOCALAPPDATA%\spannercg-local-win and links the spannercg CLI globally.
