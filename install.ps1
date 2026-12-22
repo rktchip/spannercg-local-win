@@ -148,7 +148,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   }
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
-$buildTag = "[build 12-22f rktchip]"
+$buildTag = "[build 12-22g rktchip]"
 Write-Host (C 90 ($buildTag.PadLeft($GW)))
 Write-Host ""
 Write-Host (C 37 "   Local code graph for AI agents - SQLite, MCP & Rust kernel")
@@ -456,15 +456,36 @@ Show-Step 3 "npm ci + build + link" "spannercg linked ($step3Time); $kernelStatu
 # Target table mirrors the upstream installer registry (src/installer/targets).
 # Detection seeds the menu's defaults; every box is toggleable.
 $userHome = $env:USERPROFILE
+function Test-SpannerInstalled([string]$Id) {
+  $candidates = switch ($Id) {
+    "claude"      { @("$userHome\.claude.json") }
+    "cursor"      { @("$userHome\.cursor\mcp.json") }
+    "codex"       { @("$userHome\.codex\config.toml") }
+    "opencode"    { @("$userHome\.config\opencode\opencode.json", "$userHome\.opencode\opencode.json") }
+    "hermes"      { @("$userHome\.hermes\config.yaml") }
+    "gemini"      { @("$userHome\.gemini\settings.json") }
+    "antigravity" { @("$userHome\.gemini\config\mcp_config.json") }
+    "kiro"        { @("$userHome\.kiro\settings\mcp.json") }
+    default       { @() }
+  }
+  foreach ($f in $candidates) {
+    if (Test-Path $f) {
+      try {
+        if ((Get-Content $f -Raw -ErrorAction SilentlyContinue) -match "spannercg") { return $true }
+      } catch { }
+    }
+  }
+  return $false
+}
 $targets = @(
-  [pscustomobject]@{ Id = "claude";      Name = "Claude Code";     Detected = ((Test-Path "$userHome\.claude") -or (Test-Path "$userHome\.claude.json") -or [bool](Get-Command claude -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "cursor";      Name = "Cursor";          Detected = ((Test-Path "$userHome\.cursor") -or [bool](Get-Command cursor -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "codex";       Name = "Codex CLI";       Detected = ((Test-Path "$userHome\.codex") -or [bool](Get-Command codex -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "opencode";    Name = "opencode";        Detected = ((Test-Path "$userHome\.config\opencode") -or (Test-Path "$userHome\.opencode") -or [bool](Get-Command opencode -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "hermes";      Name = "Hermes Agent";     Detected = ((Test-Path "$userHome\.hermes") -or [bool](Get-Command hermes -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "gemini";      Name = "Gemini CLI";      Detected = ((Test-Path "$userHome\.gemini") -or [bool](Get-Command gemini -ErrorAction SilentlyContinue)) }
-  [pscustomobject]@{ Id = "antigravity"; Name = "Antigravity";     Detected = ((Test-Path "$userHome\.gemini\config") -or (Test-Path "$userHome\.gemini\antigravity") -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")) }
-  [pscustomobject]@{ Id = "kiro";        Name = "Kiro";            Detected = ((Test-Path "$userHome\.kiro") -or [bool](Get-Command kiro -ErrorAction SilentlyContinue)) }
+  [pscustomobject]@{ Id = "claude";      Name = "Claude Code";     Detected = ((Test-Path "$userHome\.claude") -or (Test-Path "$userHome\.claude.json") -or [bool](Get-Command claude -ErrorAction SilentlyContinue)); Installed = (Test-SpannerInstalled "claude") }
+  [pscustomobject]@{ Id = "cursor";      Name = "Cursor";          Detected = ((Test-Path "$userHome\.cursor") -or [bool](Get-Command cursor -ErrorAction SilentlyContinue)); Installed = (Test-SpannerInstalled "cursor") }
+  [pscustomobject]@{ Id = "codex";       Name = "Codex CLI";       Detected = ((Test-Path "$userHome\.codex") -or [bool](Get-Command codex -ErrorAction SilentlyContinue)); Installed = (Test-SpannerInstalled "codex") }
+  [pscustomobject]@{ Id = "opencode";    Name = "opencode";        Detected = ((Test-Path "$userHome\.config\opencode") -or (Test-Path "$userHome\.opencode") -or [bool](Get-Command opencode -ErrorAction SilentlyContinue)); Installed = (Test-SpannerInstalled "opencode") }
+  [pscustomobject]@{ Id = "hermes";      Name = "Hermes Agent";     Detected = ((Test-Path "$userHome\.hermes") -or [bool](Get-Command hermes -ErrorAction SilentlyContinue)); Installed = (Test-SpannerInstalled "hermes") }
+  [pscustomobject]@{ Id = "gemini";      Name = "Gemini CLI";      Detected = ((Test-Path "$userHome\.gemini") -or [bool](Get-Command gemini -ErrorAction SilentlyContinue)); Installed = (Test-SpannerInstalled "gemini") }
+  [pscustomobject]@{ Id = "antigravity"; Name = "Antigravity";     Detected = ((Test-Path "$userHome\.gemini\config") -or (Test-Path "$userHome\.gemini\antigravity") -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")); Installed = (Test-SpannerInstalled "antigravity") }
+  [pscustomobject]@{ Id = "kiro";        Name = "Kiro";            Detected = ((Test-Path "$userHome\.kiro") -or [bool](Get-Command kiro -ErrorAction SilentlyContinue)); Installed = (Test-SpannerInstalled "kiro") }
 )
 
 function Resolve-AgentSelection {
@@ -499,11 +520,11 @@ function Show-AgentMenu {
   # treated as "no stale keys" - the render/ReadKey below decides).
   try { while ([Console]::KeyAvailable) { [Console]::ReadKey($true) | Out-Null } } catch { }
   $n = $targets.Count
+  $anyInstalled = @($targets | Where-Object { $_.Installed }).Count -gt 0
   $checked = New-Object "bool[]" $n
   for ($i = 0; $i -lt $n; $i++) {
-    # Pre-checks only mirror detection; every box is toggleable, detected or
-    # not (a manual pick for agents at paths detection does not probe).
-    $checked[$i] = $targets[$i].Detected
+    # On re-runs, pre-check what is already wired; on first run, mirror detection.
+    $checked[$i] = if ($anyInstalled) { $targets[$i].Installed } else { $targets[$i].Detected }
   }
   $cursor = 0
   Write-Host (C 36 "Select agents" + (C 90 "  (arrows move, space toggle, a/n all/none, enter OK, esc cancel)"))
@@ -522,7 +543,8 @@ function Show-AgentMenu {
       $box = if ($checked[$i]) { C 32 $BOXX } else { C 90 $BOXO }
       $mark = if ($i -eq $cursor) { C 33 ">" } else { " " }
       $hint = ""
-      if ($targets[$i].Detected) { $hint = C 90 "(detected)" }
+      if ($targets[$i].Installed) { $hint = C 32 "(installed)" }
+      elseif ($targets[$i].Detected) { $hint = C 90 "(detected)" }
       else { $hint = C 90 "(not detected - selectable)" }
       $line = "  {0} {1} {2,-16} {3}" -f $mark, $box, $targets[$i].Name, $hint
       Write-Host ($line + $EOL)
