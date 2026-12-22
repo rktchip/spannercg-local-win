@@ -14,7 +14,9 @@ param(
   [ValidateSet("", "on", "off")]
   [string]$WorkingTree = "",
   # Shorthand for -WorkingTree off (manual/tracked-only mode).
-  [switch]$NoWorkingTree
+  [switch]$NoWorkingTree,
+  # Skip installing the optional Antigravity companion skill (spannercg-local-win).
+  [switch]$NoCompanionSkill
 )
 
 if ($NoWorkingTree -and $WorkingTree -eq "") {
@@ -145,7 +147,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21m rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21n rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -426,6 +428,8 @@ if ($selected.Count -eq 0) {
       $env:Path = "$env:LOCALAPPDATA\agy\bin;$env:Path"
       Run-Cmd "agy plugin uninstall spannercg >nul 2>&1" | Out-Null
     }
+    $companionSkillDir = "$env:USERPROFILE\.gemini\config\skills\spannercg-local-win"
+    if (Test-Path $companionSkillDir) { Remove-Item $companionSkillDir -Recurse -Force -ErrorAction SilentlyContinue }
     Run-Cmd "npm rm -g @google-cloud/spannercg >nul 2>&1" | Out-Null
     if (Test-Path "$env:APPDATA\spannercg") { Remove-Item "$env:APPDATA\spannercg" -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -436,8 +440,10 @@ if ($selected.Count -eq 0) {
   }
 }
 
-# -- 7 - Antigravity extras (agy CLI + plugin) ---------------------------------------
+# -- 7 - Antigravity extras (agy CLI + official plugin + companion skill) -------------
 $pluginDir = "$env:USERPROFILE\.gemini\config\plugins\spannercg"
+$companionSkillDir = "$env:USERPROFILE\.gemini\config\skills\spannercg-local-win"
+$companionSkillSrc = Join-Path $InstallDir "skills\spannercg-local-win\SKILL.md"
 $pluginNote = $null
 if ($selected -contains "antigravity") {
   $agyBin = "$env:LOCALAPPDATA\agy\bin"
@@ -463,17 +469,27 @@ if ($selected -contains "antigravity") {
   if (-not (Test-Path "$pluginDir\plugin.json")) {
     throw "agy plugin install failed - the spannercg plugin is not present under $pluginDir."
   }
-  if ($LASTEXITCODE -ne 0) {
+  $pluginLocked = ($LASTEXITCODE -ne 0)
+  $skillStatus = ""
+  if ($NoCompanionSkill) {
+    if (Test-Path $companionSkillDir) { Remove-Item $companionSkillDir -Recurse -Force -ErrorAction SilentlyContinue }
+    $skillStatus = ", companion skill skipped"
+  } elseif (Test-Path $companionSkillSrc) {
+    New-Item -ItemType Directory -Force -Path $companionSkillDir | Out-Null
+    Copy-Item -Force $companionSkillSrc (Join-Path $companionSkillDir "SKILL.md")
+    $skillStatus = ", companion skill installed"
+  }
+  if ($pluginLocked) {
     # Cosmetic on re-runs: the already-installed plugin folder is held open by
     # a running Antigravity, so the in-place replace fails. Old copy stays valid.
     $pluginNote = "plugin update skipped - folder locked; copy kept"
-    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin locked-note" 33
+    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin locked-note$skillStatus" 33
   } else {
-    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin installed"
+    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin installed$skillStatus" 32
   }
 } else {
-  # Box unchecked on a re-run: remove the plugin too (MCP wiring was already
-  # removed by the uninstall step above).
+  # Box unchecked on a re-run: remove the plugin + companion skill too (MCP
+  # wiring was already removed by the uninstall step above).
   $pluginRemoved = $false
   if ((Get-Command "agy" -ErrorAction SilentlyContinue) -or (Test-Path "$env:LOCALAPPDATA\agy\bin\agy.exe")) {
     $env:Path = "$env:LOCALAPPDATA\agy\bin;$env:Path"
@@ -483,9 +499,13 @@ if ($selected -contains "antigravity") {
       $pluginRemoved = $true
     }
   }
+  if (Test-Path $companionSkillDir) {
+    Remove-Item $companionSkillDir -Recurse -Force -ErrorAction SilentlyContinue
+    $pluginRemoved = $true
+  }
   if ($pluginRemoved) {
     $agentStatus["antigravity"] = "removed"
-    Show-Step 7 "Antigravity extras" "agy plugin uninstalled" 33
+    Show-Step 7 "Antigravity extras" "agy plugin + companion skill removed" 33
   } else {
     Show-Step 7 "Antigravity extras" "not selected (no plugin present)" 90
   }
