@@ -1,11 +1,34 @@
 # spannercg-local-win
 
 Windows-native fork of [cloudspannerecosystem/spannercg](https://github.com/cloudspannerecosystem/spannercg)
-that keeps the **SpannerCG CLI, plugin, and MCP tool names** (spannercg_explore,
-spannercg.json) while storing everything in Node's built-in SQLite
-(node:sqlite + FTS5). At runtime with the default sqlite backend, **no Google
+that keeps the **SpannerCG CLI, plugin, and MCP tool names** (`spannercg_explore`,
+`spannercg.json`) while storing everything in Node's built-in SQLite
+(`node:sqlite` + WAL + FTS5). At runtime with the default `sqlite` backend, **no Google
 Cloud Spanner or Spanner Omni server is used** — no Docker, no WSL2, and no
 Linux VM on Windows 10 or Windows 11.
+
+## What This Fork Offers
+
+- **100% local SQLite graph + full upstream compatibility:** preserves all 9 MCP
+  tools, CLI commands, plugin manifests, and `spannercg.json` format (Cloud
+  Spanner and Spanner Omni backends remain intact).
+- **Live working-tree sync with ON/OFF toggle:** native recursive `fs.watch` on
+  Windows, atomic `storeFileBundle` + cross-file edge reattachment, untracked
+  file discovery, and persistent `spannercg working-tree on|off|status` (plus
+  `install.ps1 -WorkingTree on|off` / `-NoWorkingTree` and `SPANNERCG_WORKING_TREE=0|1`).
+- **Solo-dev graph intelligence:** `spannercg map` (auto-detected communities,
+  code hub/"god" symbols, Tarjan circular deps, `--md`, `--mermaid`, `--json`),
+  `spannercg audit` (dead code with `--internal-only`, cycles, failed refs,
+  ambiguous edges), and `spannercg affected --uncommitted|--staged|--base <ref>`.
+- **Opt-in Markdown docs-to-code linking:** `spannercg index --docs` persists
+  `"indexDocs": true` in `spannercg.json` so `.md`/`.mdx` headings link to code
+  symbols and stay synced automatically (`--no-docs` to remove).
+- **4-tier edge confidence:** `[scip]`, `[tree-sitter]`, `[ambiguous]`, and
+  `[heuristic]` surfaced in CLI `callers`/`callees`, `map`, and `audit`.
+- **Safe Windows git hooks & diagnostics:** idempotent marker-block hooks
+  honoring `core.hooksPath` with non-blocking background sync, `spannercg doctor`
+  (9 checks), `spannercg compact`, and optional native Rust kernel build
+  (`npm run build:kernel:win`).
 
 ## One-Command Install
 
@@ -25,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/in
 > **Just pushed and need the latest immediately?** `raw.githubusercontent.com`
 > can serve a CDN-cached copy for a few minutes. Append a dummy query string to
 > force a fresh fetch: `.../main/install.ps1?v=2`. The tagline's build stamp
-> (e.g. `[build 12-21g rktchip]`) shows which version actually ran.
+> (e.g. `[build 12-21m rktchip]`) shows which version actually ran.
 
 What the installer does:
 1. Verifies git and node (>= 22.16) are installed.
@@ -45,15 +68,66 @@ What the installer does:
   if it was already open during installation, so it reloads `mcp_config.json`.
 - **Index your repos** — next section.
 
+## Setup Instructions for AI Coding Agents
+
+If a user points you at this README to install or configure `spannercg-local-win`
+on Windows, follow these exact **non-interactive** steps (do **not** pipe
+`irm ... | iex` without flags, or you may block on the TTY agent checkbox menu):
+
+1. **Check prerequisites** (PowerShell):
+   ```powershell
+   node -v        # MUST be >= 22.16 (provides built-in node:sqlite + FTS5)
+   git --version  # required for cloning, hooks, and git-based file scanning
+   ```
+   If PowerShell blocks `npm`/`npx` scripts due to `ExecutionPolicy`, invoke `npm.cmd` and `npx.cmd`.
+
+2. **Download and run the installer headlessly** (pick the user's agent id(s):
+   `antigravity`, `claude`, `cursor`, `codex`, `opencode`, `hermes`, `gemini`, `kiro`,
+   `all`, or `none`):
+   ```powershell
+   $s = "$env:TEMP\spannercg-install.ps1"
+   Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/install.ps1" -OutFile $s
+   powershell -NoProfile -ExecutionPolicy Bypass -File $s -Agents antigravity -WorkingTree on
+   Remove-Item $s -Force
+   ```
+   - Pass `-WorkingTree off` (or `-NoWorkingTree`) only if the user explicitly wants manual / tracked-only indexing.
+   - Pass `-RepoPath "C:\path\to\repo"` to wire git hooks during install (safe to re-run; preserves existing user hooks).
+   - Pass `-Ref <tag-or-branch>` to pin a specific version.
+
+3. **Verify the installation** (must exit 0):
+   ```powershell
+   spannercg doctor
+   spannercg working-tree status
+   ```
+
+4. **Onboard a repository** (only after confirming with the user — do not index unsolicited):
+   ```powershell
+   cd C:\path\to\your-repo
+   spannercg census          # preview corpus & suggested excludes
+   spannercg index           # add --docs to also link .md/.mdx docs to code
+   spannercg hooks           # optional: background sync on checkout/commit/push
+   spannercg status          # confirm runtime, watcher, and index counts
+   ```
+
+5. **Guardrails for agents:**
+   - Tell the user to **restart their agent/IDE** after install so it reloads MCP config (and sign in once via `agy` if using Antigravity on a fresh PC).
+   - Never write cloud credentials or machine-local paths into `spannercg.json` (machine config lives in `%APPDATA%\spannercg\config.json`).
+   - Do not pass `--store-source` for the local `sqlite` backend (it reads source straight off disk; `--store-source` is only for remote Cloud/Omni Spanner).
+   - For solo-dev tasks after onboarding, use `spannercg map --md`, `spannercg audit --internal-only`, and `spannercg affected --uncommitted`.
+
 ## Index a Repository
 
 ```powershell
 cd C:\path\to\your-repo
 spannercg census
-spannercg index --store-source
+spannercg index          # local sqlite reads source off disk
 ```
 
-For compiler-verified symbol edges instead of name matching, pass `--scip path\to\index.scip`.
+To also index Markdown docs (`.md`/`.mdx`) and link backticked symbols to code,
+pass `--docs` (this persists `"indexDocs": true` in `spannercg.json`; remove
+with `--no-docs`). For compiler-verified symbol edges instead of name matching,
+pass `--scip path\to\index.scip`. Pass `--store-source` only when publishing to
+a remote Cloud Spanner or Spanner Omni backend.
 
 ## Auto-Sync on Git Events
 
@@ -64,16 +138,19 @@ cd C:\path\to\your-repo
 spannercg hooks
 ```
 
-That copies the three hook templates (from this repo's `hooks/`, LF endings
-preserved) into `<repo>\.git\hooks\`:
+That installs idempotent `# >>> spannercg sync hook >>>` marker blocks
+(honoring `core.hooksPath`, LF endings preserved, non-blocking background sync,
+with Windows Git Bash `$APPDATA/npm/spannercg` fallback) into the repo's hooks
+directory:
 
-- `post-checkout` — branch checkouts (not single-file ones) run `spannercg sync`
-- `post-commit` — every commit runs `spannercg sync`
-- `pre-push` — every push runs `spannercg sync`
+- `post-checkout` — branch checkouts (`$3 = 1`, skips single-file checkouts) run `spannercg sync` in the background
+- `post-commit` — every commit runs `spannercg sync` in the background
+- `pre-push` — every push runs `spannercg sync` in the background
 
-`spannercg hooks C:\path\to\other-repo` works from anywhere. Remove them
-again with `spannercg unhooks` (same path rules; only SpannerCG hooks are
-touched — foreign hooks are kept and reported). The installer route also
+Existing user-authored hook content is **never overwritten** (even if it mentions
+`spannercg` outside marker blocks). `spannercg hooks C:\path\to\other-repo`
+works from anywhere. Remove only SpannerCG's marker blocks with
+`spannercg unhooks` (foreign hooks are left untouched). The installer route also
 exists — `& "$env:LOCALAPPDATA\spannercg-local-win\install.ps1"
 -RepoPath "C:\path\to\your-repo"` — for wiring hooks during a fresh install.
 
@@ -113,9 +190,12 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
   `fs.watch` on Windows (supports `--debounce <ms>` in `100-60000`).
 - `install.ps1 -WorkingTree on|off` (or `-NoWorkingTree`) — set the persistent
   working-tree sync mode while installing or re-running the installer.
-- `spannercg doctor` — one-shot health check: Node >= 22.16, a node:sqlite +
-  FTS5 probe, BOM-free machine config, registry.db readability, and the
-  `mcp_config.json` wiring. Exit code 1 on any failure.
+- `spannercg doctor` — one-shot health check (9 checks): Node >= 22.16,
+  `node:sqlite` + FTS5 probe, BOM-free machine config, backend config,
+  `registry.db` readability, `mcp_config.json` wiring, active parser engine
+  (`codegraph-kernel` native vs `web-tree-sitter` WASM), `working-tree` sync
+  mode, file watcher policy, plus local repo DB counts/SCIP/dirty count when
+  run inside an indexed repo. Exit code 1 on any failure.
 - `spannercg compact [path]` — `PRAGMA wal_checkpoint(TRUNCATE)` + `VACUUM`
   on the repo graph DB (`<repo>\.spannercg\spannercg.db`) and the registry
   (`%APPDATA%\spannercg\sqlite\registry.db`), printing before/after sizes.
