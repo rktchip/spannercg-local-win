@@ -150,7 +150,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   }
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
-$buildTag = "[build 12-22h rktchip]"
+$buildTag = "[build 12-22i rktchip]"
 Write-Host (C 90 ($buildTag.PadLeft($GW)))
 Write-Host ""
 Write-Host (C 37 "   Local code graph for AI agents - SQLite, MCP & Rust kernel")
@@ -894,20 +894,29 @@ Rule "NEXT"
 # Numbered dynamically; the agy sign-in line only appears when Antigravity
 # was actually configured (agy is optional otherwise - the MCP wiring in the
 # agent configs is what spannercg needs, not the CLI).
+$ep = ""
+try { $ep = [string](Get-ExecutionPolicy) } catch { }
+$epRestricted = ($ep -eq "Restricted" -or $ep -eq "AllSigned")
+$cliName = if ($epRestricted) { "spannercg.cmd" } else { "spannercg" }
 $nextMain = @()
 if ($selected -contains "antigravity") {
   $nextMain += ("sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app)"))
 }
 $nextMain += "restart the agent(s) you configured so they reload MCP config"
-$nextMain += ("in each project repo:  " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index") + (C 90 "  (add --docs to link .md docs)"))
+$nextMain += ("in each project repo:  " + (C 33 "$cliName census") + (C 90 "  then  ") + (C 33 "$cliName index") + (C 90 "  (add --docs to link .md docs)"))
 $nextMain += "to remove an agent later: re-run this installer and uncheck its box"
 $n = 1
 foreach ($nl in $nextMain) { Write-Host ("  {0}. {1}" -f $n, $nl); $n++ }
+if ($epRestricted) {
+  Write-Host ""
+  Write-Host ("  " + (C 33 "PowerShell tip:") + (C 90 " ExecutionPolicy is $ep, so use ") + (C 33 "spannercg.cmd") + (C 90 " (or allow scripts once:"))
+  Write-Host ("  " + (C 33 "Set-ExecutionPolicy -Scope CurrentUser RemoteSigned") + (C 90 ")"))
+}
 Write-Host ""
-Write-Host ("  " + (C 36 "solo-dev commands:") + (C 90 "  spannercg doctor | working-tree on/off | map --md | audit --internal-only | affected --uncommitted"))
+Write-Host ("  " + (C 36 "solo-dev commands:") + (C 90 "  $cliName doctor | working-tree on/off | map --md | audit --internal-only | affected --uncommitted"))
 Write-Host ""
 Write-Host ("  " + (C 36 "optional - git hooks:") + (C 90 " auto-refresh the graph on checkout / commit / push"))
-Write-Host ("  " + (C 33 "spannercg hooks") + (C 90 "  inside a repo   (or:  spannercg hooks C:\path\to\repo)"))
+Write-Host ("  " + (C 33 "$cliName hooks") + (C 90 "  inside a repo   (or:  $cliName hooks C:\path\to\repo)"))
 Write-Host ("  " + (C 90 "(merges 3 non-blocking hooks into .git\hooks; preserves existing user hooks)"))
 Write-Host ""
 Write-Host ((C 32 ([string]$CHECK)) + (C 32 " Done - everything is local node:sqlite. No server, no Docker.") )
