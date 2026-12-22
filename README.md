@@ -194,7 +194,13 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
   `fs.watch` on Windows (supports `--debounce <ms>` in `100-60000`).
 - `install.ps1 -WorkingTree on|off` (or `-NoWorkingTree`) — set the persistent
   working-tree sync mode while installing or re-running the installer.
-- `spannercg doctor` — one-shot health check (9 checks): Node >= 22.16,
+- `spannercg processes` (alias `ps`) — list running SpannerCG `serve --mcp`
+  processes and lockfiles that may hold `spannercg.db` open on Windows (`--json`
+  supported).
+- `spannercg unlock [path] --kill-mcp` — remove stale `spannercg.lock` and stop
+  live `serve --mcp` processes before a full `spannercg index` (for normal
+  updates, use `spannercg sync` instead — no stop needed).
+- `spannercg doctor` — one-shot health check (10 checks): Node >= 22.16,
   `node:sqlite` + FTS5 probe, BOM-free machine config, backend config,
   `registry.db` readability, `mcp_config.json` wiring, active parser engine
   (`codegraph-kernel` native vs `web-tree-sitter` WASM), `working-tree` sync

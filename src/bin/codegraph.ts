@@ -3352,22 +3352,149 @@ program
 /**
  * spannercg unlock [path]
  */
+interface SpannerMcpProc {
+  pid: number;
+  ppid: number;
+  label: string;
+  commandLine: string;
+}
+
+function listSpannerMcpProcesses(): SpannerMcpProc[] {
+  const { execFileSync } = require('child_process') as typeof import('child_process');
+  const results: SpannerMcpProc[] = [];
+  const classify = (cmd: string): string => {
+    if (cmd.includes('npx-cli.js') || cmd.includes('@google-cloud/spannercg@')) {
+      return 'npx @google-cloud/spannercg serve --mcp';
+    }
+    if (cmd.includes('spannercg-local-win')) {
+      return 'local spannercg-local-win serve --mcp';
+    }
+    return 'spannercg serve --mcp';
+  };
+  try {
+    if (process.platform === 'win32') {
+      const ps = [
+        'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'"',
+        '| Where-Object { $_.CommandLine -match \'serve --mcp\' -and $_.CommandLine -match \'spannercg|codegraph\' }',
+        '| Select-Object ProcessId,ParentProcessId,CommandLine',
+        '| ConvertTo-Json -Compress',
+      ].join(' ');
+      const raw = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      const rows = Array.isArray(parsed) ? parsed : [parsed];
+      for (const row of rows) {
+        const r = row as { ProcessId?: number; ParentProcessId?: number; CommandLine?: string };
+        const pid = Number(r.ProcessId ?? 0);
+        if (!pid || pid === process.pid || pid === process.ppid) continue;
+        const commandLine = String(r.CommandLine ?? '');
+        results.push({ pid, ppid: Number(r.ParentProcessId ?? 0), label: classify(commandLine), commandLine });
+      }
+    } else {
+      const raw = execFileSync('ps', ['-eo', 'pid,ppid,args'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      for (const line of raw.split('\n').slice(1)) {
+        const m = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
+        if (!m) continue;
+        const pid = Number(m[1]);
+        const ppid = Number(m[2]);
+        const commandLine = m[3] ?? '';
+        if (!pid || pid === process.pid || pid === process.ppid) continue;
+        if (!commandLine.includes('serve --mcp') || !/spannercg|codegraph/.test(commandLine)) continue;
+        results.push({ pid, ppid, label: classify(commandLine), commandLine });
+      }
+    }
+  } catch {
+    /* best-effort process listing */
+  }
+  return results.sort((a, b) => a.pid - b.pid);
+}
+
+program
+  .command('processes [path]')
+  .alias('ps')
+  .description('List running SpannerCG MCP server processes and lock state that could hold the graph DB open')
+  .option('-j, --json', 'Output as JSON')
+  .action(async (pathArg: string | undefined, options: { json?: boolean }) => {
+    const projectPath = resolveProjectPath(pathArg);
+    const procs = listSpannerMcpProcesses();
+    const lockPath = isInitialized(projectPath)
+      ? path.join(getCodeGraphDir(projectPath), 'spannercg.lock')
+      : null;
+    const lockPresent = lockPath ? fs.existsSync(lockPath) : false;
+
+    if (options.json) {
+      console.log(JSON.stringify({ projectPath, lockPresent, lockPath, processes: procs }, null, 2));
+      return;
+    }
+
+    if (procs.length === 0 && !lockPresent) {
+      success('No SpannerCG MCP server processes or lock files detected — safe for a full `spannercg index`.');
+      return;
+    }
+    if (lockPresent && lockPath) {
+      warn(`Lock file present: ${lockPath}`);
+    }
+    if (procs.length > 0) {
+      console.log(chalk.bold(`\nRunning SpannerCG MCP processes (${procs.length}):\n`));
+      for (const p of procs) {
+        console.log(`  PID ${String(p.pid).padEnd(7)} (parent ${String(p.ppid).padEnd(6)})  ${p.label}`);
+      }
+      console.log();
+      info('Use `spannercg sync` for live updates without stopping these, or `spannercg unlock --kill-mcp` to stop them before a full `spannercg index`.');
+    }
+  });
+
 program
   .command('unlock [path]')
-  .description('Remove a stale lock file that is blocking indexing')
-  .action(async (pathArg: string | undefined) => {
+  .description('Remove a stale lock file that is blocking indexing (pass --kill-mcp to stop live MCP servers holding the DB)')
+  .option('--kill-mcp', 'Stop running SpannerCG serve --mcp processes that may hold the SQLite DB open')
+  .action(async (pathArg: string | undefined, options: { killMcp?: boolean }) => {
     const projectPath = resolveProjectPath(pathArg);
 
     try {
+      let stopped = 0;
+      if (options.killMcp) {
+        const procs = listSpannerMcpProcesses();
+        if (procs.length === 0) {
+          info('No running SpannerCG MCP server processes found.');
+        } else {
+          for (const p of procs) {
+            try {
+              process.kill(p.pid, 'SIGTERM');
+              success(`Stopped PID ${p.pid} (${p.label})`);
+              stopped++;
+            } catch (err) {
+              warn(`Could not stop PID ${p.pid}: ${err instanceof Error ? err.message : String(err)}`);
+            }
+          }
+          if (stopped > 0) {
+            info('Restart your agent/IDE after re-indexing so it reconnects to MCP.');
+          }
+        }
+      }
+
       if (!isInitialized(projectPath)) {
-        error(`SpannerCG not initialized in ${projectPath}`);
+        if (!options.killMcp) {
+          error(`SpannerCG not initialized in ${projectPath}`);
+        }
         return;
       }
 
       const lockPath = path.join(getCodeGraphDir(projectPath), 'spannercg.lock');
 
       if (!fs.existsSync(lockPath)) {
-        info(`No lock file found ${getGlyphs().dash} nothing to do`);
+        if (!options.killMcp) {
+          info(`No lock file found ${getGlyphs().dash} nothing to do`);
+        }
         return;
       }
 
@@ -4530,7 +4657,7 @@ const HELP_GROUPS: Record<string, string[]> = {
   // while Explore is for asking questions OF the code knowledge itself.
   'Index & manage repos:': ['index', 'sync', 'watch', 'working-tree', 'hooks', 'unhooks', 'census', 'attach', 'drop-repo', 'uninit', 'unlock', 'repos', 'status'],
   'Explore code knowledge:': ['explore', 'query', 'callers', 'callees', 'impact', 'affected', 'map', 'audit', 'files', 'node'],
-  'Utilities:': ['daemon', 'doctor', 'compact', 'help'],
+  'Utilities:': ['daemon', 'processes', 'doctor', 'compact', 'help'],
 };
 for (const cmd of program.commands) {
   for (const [heading, names] of Object.entries(HELP_GROUPS)) {

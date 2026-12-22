@@ -52,8 +52,10 @@ specifically relevant:
 - **Foreground watcher:** `spannercg watch [path]` (`--debounce <ms>` in `100-60000`).
 - **Git sync hooks:** `spannercg hooks [path]` / `spannercg unhooks [path]`
   (non-destructive marker blocks honoring `core.hooksPath`).
-- **Health & compaction:** `spannercg doctor` (9 checks) and `spannercg compact`
-  (WAL checkpoint + `VACUUM`).
+- **Health, processes & compaction:** `spannercg doctor` (10 checks),
+  `spannercg processes` (alias `ps` — lists live `serve --mcp` processes and
+  lock files), `spannercg unlock --kill-mcp` (stops them before a full `index`),
+  and `spannercg compact` (WAL checkpoint + `VACUUM`).
 
 ## Guardrails
 
