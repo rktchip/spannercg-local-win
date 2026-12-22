@@ -3420,7 +3420,7 @@ function listSpannerMcpProcesses(): SpannerMcpProc[] {
 
 program
   .command('processes [path]')
-  .alias('ps')
+  .aliases(['ps', 'running'])
   .description('List running SpannerCG MCP server processes and lock state that could hold the graph DB open')
   .option('-j, --json', 'Output as JSON')
   .action(async (pathArg: string | undefined, options: { json?: boolean }) => {
