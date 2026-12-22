@@ -28,10 +28,13 @@ import { execFileSync } from 'child_process';
 const MARKER_BEGIN = '# >>> spannercg sync hook >>>';
 const MARKER_END = '# <<< spannercg sync hook <<<';
 
-export type GitHookName = 'post-commit' | 'post-merge' | 'post-checkout';
+export type GitHookName = 'post-commit' | 'post-merge' | 'post-checkout' | 'pre-push';
 
 /** Hooks installed by default: commit, merge (git pull), and checkout. */
 export const DEFAULT_SYNC_HOOKS: GitHookName[] = ['post-commit', 'post-merge', 'post-checkout'];
+
+/** Hooks managed by the Windows-native `spannercg hooks` / `unhooks` commands. */
+export const WINDOWS_SYNC_HOOKS: GitHookName[] = ['post-checkout', 'post-commit', 'pre-push'];
 
 export interface GitHookResult {
   /** Hook names that were created or updated. */
@@ -82,17 +85,56 @@ function gitHooksDir(projectRoot: string): string | null {
 }
 
 /** The shell snippet (between markers) injected into each hook. */
-function markerBlock(): string {
+function markerBlock(hook?: GitHookName): string {
+  const invokeLines = [
+    'if command -v spannercg >/dev/null 2>&1; then',
+    '  ( spannercg sync >/dev/null 2>&1 & ) >/dev/null 2>&1',
+    'elif [ -n "$APPDATA" ] && [ -x "$APPDATA/npm/spannercg" ]; then',
+    '  ( "$APPDATA/npm/spannercg" sync >/dev/null 2>&1 & ) >/dev/null 2>&1',
+    'elif [ -x "$HOME/AppData/Roaming/npm/spannercg" ]; then',
+    '  ( "$HOME/AppData/Roaming/npm/spannercg" sync >/dev/null 2>&1 & ) >/dev/null 2>&1',
+    'fi',
+  ];
+  const body = hook === 'post-checkout'
+    ? [
+        '# Only run on branch checkouts ($3 = 1), skip single-file checkouts ($3 = 0)',
+        'if [ "${3:-1}" = "1" ]; then',
+        ...invokeLines.map((l) => `  ${l}`),
+        'fi',
+      ]
+    : invokeLines;
   return [
     MARKER_BEGIN,
     '# Keeps the SpannerCG index fresh while the live file watcher is off',
     '# (e.g. WSL2 /mnt drives). Runs in the background so it never blocks git.',
-    '# Managed by spannercg; remove with `spannercg uninit` or delete this block.',
-    'if command -v spannercg >/dev/null 2>&1; then',
-    '  ( spannercg sync >/dev/null 2>&1 & ) >/dev/null 2>&1',
-    'fi',
+    '# Managed by spannercg; remove with `spannercg unhooks` / `spannercg uninit` or delete this block.',
+    ...body,
     MARKER_END,
   ].join('\n');
+}
+
+/**
+ * True ONLY when a hook file without markers consists strictly of the old
+ * pre-marker SpannerCG template lines (1-line `spannercg sync` or the
+ * 3-line `post-checkout` guard). Never matches arbitrary user-authored hooks
+ * that merely mention `spannercg`.
+ */
+export function isStrictLegacySpannerHook(content: string): boolean {
+  const lines = content
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('#'));
+  if (lines.length === 1 && lines[0] === 'spannercg sync') return true;
+  if (
+    lines.length === 3 &&
+    lines[0] === 'if [ "${3:-1}" = "1" ]; then' &&
+    lines[1] === 'spannercg sync' &&
+    lines[2] === 'fi'
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Remove our marker block (and the marker lines) from hook content. */
@@ -145,24 +187,30 @@ export function installGitSyncHook(
     return { installed: [], hooksDir, skipped: 'could not access the git hooks directory' };
   }
 
-  const block = markerBlock();
   const installed: GitHookName[] = [];
 
   for (const hook of hooks) {
     const file = path.join(hooksDir, hook);
+    const block = markerBlock(hook);
     let content: string;
 
     if (fs.existsSync(file)) {
-      // Strip any prior block, then re-append the current one.
-      const base = stripMarkerBlock(fs.readFileSync(file, 'utf8')).replace(/\s*$/, '');
-      content = base.length > 0
-        ? `${base}\n\n${block}\n`
-        : `#!/bin/sh\n${block}\n`;
+      const existing = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+      if (!existing.includes(MARKER_BEGIN) && isStrictLegacySpannerHook(existing)) {
+        // Upgrade old marker-less SpannerCG-only template in place.
+        content = `#!/bin/sh\n${block}\n`;
+      } else {
+        // Strip any prior block, then re-append the current one (preserving user content).
+        const base = stripMarkerBlock(existing).replace(/\s*$/, '');
+        content = base.length > 0
+          ? `${base}\n\n${block}\n`
+          : `#!/bin/sh\n${block}\n`;
+      }
     } else {
       content = `#!/bin/sh\n${block}\n`;
     }
 
-    fs.writeFileSync(file, content);
+    fs.writeFileSync(file, content, 'utf8');
     chmodExecutable(file);
     installed.push(hook);
   }
@@ -190,17 +238,20 @@ export function removeGitSyncHook(
     const file = path.join(hooksDir, hook);
     if (!fs.existsSync(file)) continue;
 
-    const original = fs.readFileSync(file, 'utf8');
-    if (!original.includes(MARKER_BEGIN)) continue;
-
-    const stripped = stripMarkerBlock(original);
-    if (isEffectivelyEmpty(stripped)) {
+    const original = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    if (original.includes(MARKER_BEGIN)) {
+      const stripped = stripMarkerBlock(original);
+      if (isEffectivelyEmpty(stripped)) {
+        fs.unlinkSync(file);
+      } else {
+        fs.writeFileSync(file, `${stripped.replace(/\s*$/, '')}\n`, 'utf8');
+        chmodExecutable(file);
+      }
+      removed.push(hook);
+    } else if (isStrictLegacySpannerHook(original)) {
       fs.unlinkSync(file);
-    } else {
-      fs.writeFileSync(file, `${stripped.replace(/\s*$/, '')}\n`);
-      chmodExecutable(file);
+      removed.push(hook);
     }
-    removed.push(hook);
   }
 
   return { installed: removed, hooksDir };

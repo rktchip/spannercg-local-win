@@ -84,6 +84,14 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
 
 ## Maintenance & pinning
 
+- `spannercg working-tree [on|off|status]` — persistently toggle local
+  working-tree behavior (live `fs.watch`, MCP catch-up sync, and untracked
+  file discovery). Defaults to `on`. Override per process with
+  `SPANNERCG_WORKING_TREE=0|1`.
+- `spannercg watch [path]` — foreground live watcher using native recursive
+  `fs.watch` on Windows (supports `--debounce <ms>` in `100-60000`).
+- `install.ps1 -WorkingTree on|off` (or `-NoWorkingTree`) — set the persistent
+  working-tree sync mode while installing or re-running the installer.
 - `spannercg doctor` — one-shot health check: Node >= 22.16, a node:sqlite +
   FTS5 probe, BOM-free machine config, registry.db readability, and the
   `mcp_config.json` wiring. Exit code 1 on any failure.

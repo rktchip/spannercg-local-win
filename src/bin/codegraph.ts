@@ -2037,6 +2037,34 @@ async function runStatusPortal(
   info(`Open it in a browser:  file://${outPath}`);
 }
 
+async function collectLocalRuntimeDiagnostics(projectPath: string): Promise<{
+  parserEngine: 'codegraph-kernel' | 'web-tree-sitter';
+  workingTree: { enabled: boolean; source: 'env' | 'config' | 'default' };
+  watcher: { enabled: boolean; disabledReason: string | null };
+  pendingChanges?: { added: number; modified: number; removed: number };
+}> {
+  let parserEngine: 'codegraph-kernel' | 'web-tree-sitter' = 'web-tree-sitter';
+  try {
+    const { getKernel } = await import('../extraction/kernel/loader');
+    if (getKernel()) parserEngine = 'codegraph-kernel';
+  } catch { /* fallback to WASM label */ }
+  const { resolveWorkingTreeSync } = await import('../setup/global-config');
+  const workingTree = resolveWorkingTreeSync();
+  const { watchDisabledReason } = await import('../sync/watch-policy');
+  const disabledReason = watchDisabledReason(projectPath);
+  return {
+    parserEngine,
+    workingTree,
+    watcher: { enabled: disabledReason === null, disabledReason },
+  };
+}
+
+function normalizeProvenance(p?: string | null): 'scip' | 'tree-sitter' | 'heuristic' {
+  if (p === 'scip') return 'scip';
+  if (p === 'heuristic') return 'heuristic';
+  return 'tree-sitter';
+}
+
 program
   .command('status [path]')
   .description('Show the shared instance: every indexed repo and its stats')
@@ -2096,7 +2124,13 @@ program
           return;
         }
         if (options.json) {
-          console.log(JSON.stringify(instanceStatusJson(data, packageJson.version)));
+          const base = instanceStatusJson(data, packageJson.version);
+          if (coords.backend === 'sqlite') {
+            const localRuntime = await collectLocalRuntimeDiagnostics(projectPath);
+            console.log(JSON.stringify({ ...base, localRuntime }));
+            return;
+          }
+          console.log(JSON.stringify(base));
           return;
         }
         // The trailing note speaks in INSTANCE terms only — never "local
@@ -2123,6 +2157,27 @@ program
           // A checkout with no identity (no committed repoId, no git origin)
           // can't be matched to an instance row — don't claim it isn't there.
           localNote = `This directory isn't linked to the shared instance — commit a "repoId" in spannercg.json to attach it, or \`spannercg index\` to onboard it.`;
+        }
+        if (coords.backend === 'sqlite') {
+          const rt = await collectLocalRuntimeDiagnostics(projectPath);
+          const wtLabel = rt.workingTree.enabled ? 'on' : `off (${rt.workingTree.source})`;
+          const watchLabel = rt.watcher.enabled ? 'enabled' : `disabled`;
+          let dirtySuffix = '';
+          if (isInitialized(projectPath)) {
+            try {
+              const { default: CodeGraph } = await loadCodeGraph();
+              const cg = await CodeGraph.open(projectPath);
+              try {
+                const ch = cg.getChangedFiles();
+                const dirty = ch.added.length + ch.modified.length + ch.removed.length;
+                dirtySuffix = ` · pending ${dirty}`;
+              } finally {
+                cg.destroy();
+              }
+            } catch { /* best-effort */ }
+          }
+          const rtLine = `Runtime: sqlite · parser ${rt.parserEngine} · working-tree ${wtLabel} · watcher ${watchLabel}${dirtySuffix}`;
+          localNote = localNote ? `${localNote}\n${rtLine}` : rtLine;
         }
         console.log(renderInstanceStatus(data, { localNote, exampleRepo }));
         return;
@@ -2182,6 +2237,20 @@ async function runLocalStatus(
       // Zero on a healthy index; non-zero at rest means a resolution pass was
       // interrupted, so some files' call edges are missing (#1187).
       const pendingRefs = await cg.getPendingReferenceCount();
+      const localRuntime = await collectLocalRuntimeDiagnostics(projectPath);
+      let scipCoveredFiles = 0;
+      try {
+        const { getDatabasePath } = await import('../db/index');
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { DatabaseSync } = require('node:sqlite');
+        const raw = new DatabaseSync(getDatabasePath(projectPath), { readOnly: true });
+        try {
+          raw.exec('PRAGMA busy_timeout = 5000');
+          scipCoveredFiles = ((raw.prepare("SELECT COUNT(*) AS n FROM files WHERE scip_doc_hash IS NOT NULL AND scip_doc_hash != ''").get() as { n?: number } | undefined)?.n) ?? 0;
+        } finally {
+          try { raw.close(); } catch { /* ignore */ }
+        }
+      } catch { scipCoveredFiles = 0; }
 
       // JSON output mode
       if (options.json) {
@@ -2199,6 +2268,10 @@ async function runLocalStatus(
           walSizeBytes: stats.walSizeBytes,
           backend,
           journalMode,
+          parserEngine: localRuntime.parserEngine,
+          workingTree: localRuntime.workingTree,
+          watcher: localRuntime.watcher,
+          scipCoveredFiles,
           nodesByKind: stats.nodesByKind,
           languages: Object.entries(stats.filesByLanguage).filter(([, count]) => count > 0).map(([lang]) => lang),
           pendingChanges: {
@@ -2278,6 +2351,10 @@ async function runLocalStatus(
         ? chalk.green('wal')
         : chalk.yellow(`${journalMode || 'unknown'} ${getGlyphs().dash} WAL inactive; reads can block on writes`);
       console.log(`  Journal:   ${journalLabel}`);
+      console.log(`  Parser:    ${localRuntime.parserEngine === 'codegraph-kernel' ? 'codegraph-kernel (native)' : 'web-tree-sitter (WASM)'}`);
+      console.log(`  WorkTree:  ${localRuntime.workingTree.enabled ? chalk.green('on') : chalk.yellow('off')} (${localRuntime.workingTree.source})`);
+      console.log(`  Watcher:   ${localRuntime.watcher.enabled ? chalk.green('enabled') : chalk.yellow(`disabled (${localRuntime.watcher.disabledReason})`)}`);
+      console.log(`  SCIP:      ${formatNumber(scipCoveredFiles)} file(s) covered`);
       console.log();
 
       // Node breakdown
@@ -3288,7 +3365,7 @@ program
       }
 
       const seen = new Set<string>();
-      const allCallers: Array<{ name: string; kind: string; filePath: string; startLine?: number }> = [];
+      const allCallers: Array<{ name: string; kind: string; filePath: string; startLine?: number; provenance: 'scip' | 'tree-sitter' | 'heuristic' }> = [];
 
       for (const match of matches) {
         const exactMatch = match.node.name === symbol || match.node.name.endsWith(`.${symbol}`) || match.node.name.endsWith(`::${symbol}`);
@@ -3296,7 +3373,7 @@ program
         for (const c of await cg.getCallers(match.node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
           }
         }
       }
@@ -3306,7 +3383,7 @@ program
         for (const c of await cg.getCallers(matches[0].node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
           }
         }
       }
@@ -3323,7 +3400,8 @@ program
           const loc = node.startLine ? `:${node.startLine}` : '';
           console.log(
             chalk.cyan(node.kind.padEnd(12)) +
-            chalk.white(node.name)
+            chalk.white(node.name) +
+            chalk.dim(` [${node.provenance}]`)
           );
           console.log(chalk.dim(`  ${node.filePath}${loc}`));
           console.log();
@@ -3372,7 +3450,7 @@ program
       }
 
       const seen = new Set<string>();
-      const allCallees: Array<{ name: string; kind: string; filePath: string; startLine?: number }> = [];
+      const allCallees: Array<{ name: string; kind: string; filePath: string; startLine?: number; provenance: 'scip' | 'tree-sitter' | 'heuristic' }> = [];
 
       for (const match of matches) {
         const exactMatch = match.node.name === symbol || match.node.name.endsWith(`.${symbol}`) || match.node.name.endsWith(`::${symbol}`);
@@ -3380,7 +3458,7 @@ program
         for (const c of await cg.getCallees(match.node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
           }
         }
       }
@@ -3389,7 +3467,7 @@ program
         for (const c of await cg.getCallees(matches[0].node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
           }
         }
       }
@@ -3406,7 +3484,8 @@ program
           const loc = node.startLine ? `:${node.startLine}` : '';
           console.log(
             chalk.cyan(node.kind.padEnd(12)) +
-            chalk.white(node.name)
+            chalk.white(node.name) +
+            chalk.dim(` [${node.provenance}]`)
           );
           console.log(chalk.dim(`  ${node.filePath}${loc}`));
           console.log();
@@ -3879,162 +3958,89 @@ program
 
 program
   .command('hooks [path]')
-  .description('Copy the git hooks (post-checkout, post-commit, pre-push) into a repo so the graph auto-syncs on checkout/commit/push')
-  .action((pathArg?: string) => {
-    // Resolve the repo: given path (walked up for .git), else cwd walked up.
+  .description('Install idempotent git sync hooks (post-checkout, post-commit, pre-push) honoring core.hooksPath')
+  .action(async (pathArg?: string) => {
     const start = path.resolve(pathArg ?? process.cwd());
-    let dir = start;
-    let gitDir: string | null = null;
-    for (;;) {
-      const candidate = path.join(dir, '.git');
-      if (fs.existsSync(candidate)) { gitDir = candidate; break; }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-    if (!gitDir) {
-      error(`No git repository found at ${start} (walked up for .git).`);
+    const { installGitSyncHook, WINDOWS_SYNC_HOOKS } = await import('../sync/git-hooks');
+    const result = installGitSyncHook(start, WINDOWS_SYNC_HOOKS);
+    if (result.skipped) {
+      error(`Could not install git hooks at ${start}: ${result.skipped}.`);
       process.exitCode = 1;
       return;
     }
-    // .git may be a file (worktree/submodule): "gitdir: <path>".
-    let hooksRoot = gitDir;
-    try {
-      if (fs.statSync(gitDir).isFile()) {
-        const g = fs.readFileSync(gitDir, 'utf8').match(/gitdir:\s*(.+)/)?.[1]?.trim();
-        if (g) hooksRoot = path.resolve(path.dirname(gitDir), g);
-      }
-    } catch { /* fall back to .git as a directory */ }
-    const hooksSrc = path.resolve(__dirname, '..', '..', 'hooks');
-    if (!fs.existsSync(hooksSrc)) {
-      error(`Hook templates not found at ${hooksSrc} (package incomplete?).`);
-      process.exitCode = 1;
-      return;
-    }
-    const hooksDst = path.join(hooksRoot, 'hooks');
-    fs.mkdirSync(hooksDst, { recursive: true });
-    const MARKER_BEGIN = '# >>> spannercg sync hook >>>';
-    const MARKER_END = '# <<< spannercg sync hook <<<';
-    const stripBlock = (text: string): string => {
-      const kept: string[] = [];
-      let inBlock = false;
-      for (const line of text.split('\n')) {
-        const t = line.trim();
-        if (t === MARKER_BEGIN) { inBlock = true; continue; }
-        if (t === MARKER_END) { inBlock = false; continue; }
-        if (!inBlock) kept.push(line);
-      }
-      return kept.join('\n');
-    };
-    const copied: string[] = [];
-    for (const h of ['post-checkout', 'post-commit', 'pre-push']) {
-      const src = path.join(hooksSrc, h);
-      if (!fs.existsSync(src)) continue;
-      const dst = path.join(hooksDst, h);
-      const template = fs.readFileSync(src, 'utf8').replace(/\r\n/g, '\n').trimEnd();
-      const body = template.startsWith('#!/bin/sh\n') ? template.slice('#!/bin/sh\n'.length) : template;
-      if (fs.existsSync(dst)) {
-        const existing = fs.readFileSync(dst, 'utf8').replace(/\r\n/g, '\n');
-        const base = stripBlock(existing).replace(/\s*$/, '');
-        if (existing.includes(MARKER_BEGIN)) {
-          fs.writeFileSync(dst, base.length > 0 ? `${base}\n\n${body}\n` : `#!/bin/sh\n${body}\n`, 'utf8');
-        } else if (base.includes('spannercg sync')) {
-          fs.writeFileSync(dst, `#!/bin/sh\n${body}\n`, 'utf8');
-        } else {
-          fs.writeFileSync(dst, base.length > 0 ? `${base}\n\n${body}\n` : `#!/bin/sh\n${body}\n`, 'utf8');
-          info(`Note: ${h} already existed — appended SpannerCG marker block without overwriting user content.`);
-        }
-      } else {
-        fs.writeFileSync(dst, `#!/bin/sh\n${body}\n`, 'utf8');
-      }
-      try { fs.chmodSync(dst, 0o755); } catch { /* Windows no-op */ }
-      copied.push(h);
-    }
-    info(`Installed ${copied.length} git hook(s) into ${hooksDst}: ${copied.join(', ')}`);
+    info(`Installed ${result.installed.length} git hook(s) into ${result.hooksDir}: ${result.installed.join(', ')}`);
     info('Graph auto-syncs in the background on branch checkout, commit, and push.');
   });
 
 program
   .command('unhooks [path]')
-  .description('Remove the SpannerCG git hooks (post-checkout, post-commit, pre-push) from a repo')
-  .action((pathArg?: string) => {
+  .description('Remove the SpannerCG git hook blocks (post-checkout, post-commit, pre-push) without touching user hooks')
+  .action(async (pathArg?: string) => {
     const start = path.resolve(pathArg ?? process.cwd());
-    let dir = start;
-    let gitDir: string | null = null;
-    for (;;) {
-      const candidate = path.join(dir, '.git');
-      if (fs.existsSync(candidate)) { gitDir = candidate; break; }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-    if (!gitDir) {
-      error(`No git repository found at ${start} (walked up for .git).`);
+    const { removeGitSyncHook, WINDOWS_SYNC_HOOKS } = await import('../sync/git-hooks');
+    const result = removeGitSyncHook(start, WINDOWS_SYNC_HOOKS);
+    if (result.skipped) {
+      error(`Could not remove git hooks at ${start}: ${result.skipped}.`);
       process.exitCode = 1;
       return;
     }
-    let hooksRoot = gitDir;
-    try {
-      if (fs.statSync(gitDir).isFile()) {
-        const g = fs.readFileSync(gitDir, 'utf8').match(/gitdir:\s*(.+)/)?.[1]?.trim();
-        if (g) hooksRoot = path.resolve(path.dirname(gitDir), g);
-      }
-    } catch { /* fall back to .git as a directory */ }
-    const hooksDst = path.join(hooksRoot, 'hooks');
-    if (!fs.existsSync(hooksDst)) {
-      info('No git hooks directory - nothing to remove.');
+    if (result.installed.length > 0) {
+      info(`Removed SpannerCG git hook(s) from ${result.hooksDir}: ${result.installed.join(', ')}`);
+    } else {
+      info('No SpannerCG git hooks present - nothing to remove.');
+    }
+  });
+
+program
+  .command('working-tree [mode]')
+  .description('Toggle local working-tree sync behavior (live watch, MCP catch-up, untracked files): on | off | status')
+  .option('-j, --json', 'Output as JSON')
+  .action(async (modeArg: string | undefined, options: { json?: boolean }) => {
+    const mode = (modeArg ?? 'status').trim().toLowerCase();
+    const { globalConfigPath, resolveWorkingTreeSync, writeGlobalConfig } = await import('../setup/global-config');
+    const cfgPath = globalConfigPath();
+    if (mode !== 'on' && mode !== 'off' && mode !== 'status') {
+      error(`Invalid mode "${modeArg}" — expected "on", "off", or "status".`);
+      process.exitCode = 1;
       return;
     }
-    const MARKER_BEGIN = '# >>> spannercg sync hook >>>';
-    const MARKER_END = '# <<< spannercg sync hook <<<';
-    const stripBlock = (text: string): string => {
-      const kept: string[] = [];
-      let inBlock = false;
-      for (const line of text.split('\n')) {
-        const t = line.trim();
-        if (t === MARKER_BEGIN) { inBlock = true; continue; }
-        if (t === MARKER_END) { inBlock = false; continue; }
-        if (!inBlock) kept.push(line);
-      }
-      return kept.join('\n');
-    };
-    const isEffectivelyEmpty = (text: string): boolean =>
-      text.split('\n').map((l) => l.trim()).every((l) => l.length === 0 || l.startsWith('#!'));
-    const removed: string[] = [];
-    const kept: string[] = [];
-    for (const h of ['post-checkout', 'post-commit', 'pre-push']) {
-      const dst = path.join(hooksDst, h);
-      if (!fs.existsSync(dst)) continue;
-      let content = '';
-      try { content = fs.readFileSync(dst, 'utf8').replace(/\r\n/g, '\n'); } catch { /* ignore */ }
-      if (content.includes(MARKER_BEGIN)) {
-        const stripped = stripBlock(content);
-        if (isEffectivelyEmpty(stripped)) {
-          fs.unlinkSync(dst);
-        } else {
-          fs.writeFileSync(dst, `${stripped.replace(/\s*$/, '')}\n`, 'utf8');
-        }
-        removed.push(h);
-      } else if (content.includes('spannercg')) {
-        fs.unlinkSync(dst);
-        removed.push(h);
+    if (mode === 'on' || mode === 'off') {
+      const enabled = mode === 'on';
+      writeGlobalConfig({ workingTreeSync: enabled });
+      const effective = resolveWorkingTreeSync();
+      if (options.json) {
+        console.log(JSON.stringify({ enabled: effective.enabled, source: effective.source, configPath: cfgPath }));
       } else {
-        kept.push(h);
+        info(`Working-tree sync saved as ${enabled ? 'ON' : 'OFF'} in ${cfgPath}.`);
+        if (effective.source === 'env') {
+          warn(`Note: SPANNERCG_WORKING_TREE env override is active, so effective mode is currently ${effective.enabled ? 'ON' : 'OFF'}.`);
+        }
       }
+      return;
     }
-    if (removed.length) info(`Removed SpannerCG git hook(s): ${removed.join(', ')}`);
-    if (kept.length) info(`Kept (not SpannerCG hooks): ${kept.join(', ')}`);
-    if (!removed.length && !kept.length) info('No SpannerCG git hooks present - nothing to remove.');
+    const effective = resolveWorkingTreeSync();
+    if (options.json) {
+      console.log(JSON.stringify({ enabled: effective.enabled, source: effective.source, configPath: cfgPath }));
+    } else {
+      info(`Working-tree sync: ${effective.enabled ? 'ON' : 'OFF'} (source: ${effective.source})`);
+      info(`Config file: ${cfgPath}`);
+      info('Override per process with SPANNERCG_WORKING_TREE=0|1, or toggle persistently with `spannercg working-tree on|off`.');
+    }
   });
 
 program
   .command('watch [path]')
   .description('Watch a local repository and incrementally sync working-tree changes in the foreground')
-  .option('--debounce <ms>', 'Debounce window in milliseconds (default 2000)', (v: string) => parseInt(v, 10))
+  .option('--debounce <ms>', 'Debounce window in milliseconds (100-60000, default 2000)', (v: string) => parseInt(v, 10))
   .action(async (pathArg: string | undefined, options: { debounce?: number }) => {
     const projectPath = resolveProjectPath(pathArg);
     if (!isInitialized(projectPath)) {
       error(`No local index found at ${projectPath} — run \`spannercg index\` first.`);
+      process.exitCode = 1;
+      return;
+    }
+    if (options.debounce !== undefined && (!Number.isInteger(options.debounce) || options.debounce < 100 || options.debounce > 60000)) {
+      error(`Invalid --debounce value "${options.debounce}" — must be an integer between 100 and 60000 milliseconds.`);
       process.exitCode = 1;
       return;
     }
@@ -4047,7 +4053,7 @@ program
     }
     const { CodeGraph } = await import('../index');
     const cg = await CodeGraph.open(projectPath);
-    const debounceMs = Number.isFinite(options.debounce) ? options.debounce : undefined;
+    const debounceMs = options.debounce;
     info(`Watching ${projectPath}${debounceMs ? ` (debounce ${debounceMs}ms)` : ''} — press Ctrl+C to stop.`);
     const started = cg.watch({
       debounceMs,
@@ -4153,6 +4159,14 @@ program
     } catch (e: any) {
       ok(`parser engine: web-tree-sitter WASM (${e?.message ?? e})`);
     }
+    // Working-tree sync toggle (live watch + catch-up + untracked discovery)
+    try {
+      const { resolveWorkingTreeSync } = await import('../setup/global-config');
+      const wt = resolveWorkingTreeSync();
+      ok(`working-tree sync: ${wt.enabled ? 'on' : 'off'} (source: ${wt.source})`);
+    } catch (e: any) {
+      bad(`working-tree sync: ${e?.message ?? e}`);
+    }
     // Live file watcher policy for current directory
     try {
       const { watchDisabledReason } = await import('../sync/watch-policy');
@@ -4169,12 +4183,28 @@ program
         const dbFile = path.join(getCodeGraphDir(localRoot), 'spannercg.db');
         const db = new DatabaseSync(dbFile, { readOnly: true });
         try {
+          db.exec('PRAGMA busy_timeout = 5000');
           const files = (db.prepare('SELECT COUNT(*) AS n, MAX(indexed_at) AS last FROM files').get() as any) ?? {};
           const nodes = (db.prepare('SELECT COUNT(*) AS n FROM nodes').get() as any)?.n ?? 0;
           const edges = (db.prepare('SELECT COUNT(*) AS n FROM edges').get() as any)?.n ?? 0;
-          const scipCovered = (db.prepare("SELECT COUNT(*) AS n FROM files WHERE scip_doc_hash IS NOT NULL AND scip_doc_hash != ''").get() as any)?.n ?? 0;
+          let scipCovered = 0;
+          try {
+            scipCovered = (db.prepare("SELECT COUNT(*) AS n FROM files WHERE scip_doc_hash IS NOT NULL AND scip_doc_hash != ''").get() as any)?.n ?? 0;
+          } catch { scipCovered = 0; }
+          let dirtySuffix = '';
+          try {
+            const { default: CodeGraph } = await loadCodeGraph();
+            const cg = await CodeGraph.open(localRoot);
+            try {
+              const ch = cg.getChangedFiles();
+              const dirty = ch.added.length + ch.modified.length + ch.removed.length;
+              dirtySuffix = `, pending dirty ${dirty}`;
+            } finally {
+              cg.destroy();
+            }
+          } catch { /* best-effort */ }
           const lastStr = files.last ? new Date(Number(files.last)).toISOString() : 'never';
-          ok(`local index (${localRoot}): ${files.n ?? 0} files, ${nodes} nodes, ${edges} edges, last indexed ${lastStr}, SCIP-covered ${scipCovered}`);
+          ok(`local index (${localRoot}): ${files.n ?? 0} files, ${nodes} nodes, ${edges} edges, last indexed ${lastStr}, SCIP-covered ${scipCovered}${dirtySuffix}`);
         } finally {
           db.close();
         }
@@ -4259,9 +4289,9 @@ const HELP_GROUPS: Record<string, string[]> = {
   // `repos` and `status` live here, not under Explore (maintainer call):
   // they inventory and report on what's indexed — managing the estate —
   // while Explore is for asking questions OF the code knowledge itself.
-  'Index & manage repos:': ['index', 'sync', 'census', 'attach', 'drop-repo', 'uninit', 'unlock', 'repos', 'status'],
+  'Index & manage repos:': ['index', 'sync', 'watch', 'working-tree', 'hooks', 'unhooks', 'census', 'attach', 'drop-repo', 'uninit', 'unlock', 'repos', 'status'],
   'Explore code knowledge:': ['explore', 'query', 'callers', 'callees', 'impact', 'affected', 'files', 'node'],
-  'Utilities:': ['daemon', 'help'],
+  'Utilities:': ['daemon', 'doctor', 'compact', 'help'],
 };
 for (const cmd of program.commands) {
   for (const [heading, names] of Object.entries(HELP_GROUPS)) {

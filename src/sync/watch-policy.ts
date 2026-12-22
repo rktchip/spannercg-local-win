@@ -24,6 +24,7 @@
 
 import * as fs from 'fs';
 import { normalizePath } from '../utils';
+import { resolveWorkingTreeSync } from '../setup/global-config';
 
 let wslChecked = false;
 let wslValue = false;
@@ -74,6 +75,8 @@ export interface WatchProbe {
   env?: NodeJS.ProcessEnv;
   /** Defaults to `detectWsl()`. */
   isWsl?: boolean;
+  /** Optional explicit override for working-tree sync toggle (for tests). */
+  workingTreeSync?: boolean;
 }
 
 /**
@@ -83,9 +86,10 @@ export interface WatchProbe {
  * `null` when it should run normally.
  *
  * Precedence (first match wins):
- *  1. `SPANNERCG_NO_WATCH=1`    → off  (explicit opt-out always wins)
- *  2. `SPANNERCG_FORCE_WATCH=1` → on   (overrides auto-detection)
- *  3. WSL2 + `/mnt/*` drive     → off  (recursive fs.watch is too slow; #199)
+ *  1. `SPANNERCG_NO_WATCH=1`     → off  (explicit opt-out always wins)
+ *  2. `SPANNERCG_FORCE_WATCH=1`  → on   (overrides working-tree/auto-detection)
+ *  3. `workingTreeSync` toggle   → off  (SPANNERCG_WORKING_TREE=0 or config.json)
+ *  4. WSL2 + `/mnt/*` drive      → off  (recursive fs.watch is too slow; #199)
  */
 export function watchDisabledReason(projectRoot: string, probe: WatchProbe = {}): string | null {
   const env = probe.env ?? process.env;
@@ -95,6 +99,19 @@ export function watchDisabledReason(projectRoot: string, probe: WatchProbe = {})
   }
   if (env.SPANNERCG_FORCE_WATCH === '1') {
     return null;
+  }
+
+  if (probe.workingTreeSync !== undefined) {
+    if (!probe.workingTreeSync) {
+      return 'working-tree sync is disabled in machine config (re-enable with `spannercg working-tree on`)';
+    }
+  } else {
+    const wt = resolveWorkingTreeSync(probe.env, { allowDefaultFileFallback: probe.env === undefined });
+    if (!wt.enabled) {
+      return wt.source === 'env'
+        ? 'SPANNERCG_WORKING_TREE=0 is set'
+        : 'working-tree sync is disabled in machine config (re-enable with `spannercg working-tree on`)';
+    }
   }
 
   const isWsl = probe.isWsl ?? detectWsl();

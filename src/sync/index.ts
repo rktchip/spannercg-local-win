@@ -28,7 +28,9 @@ export {
   removeGitSyncHook,
   isSyncHookInstalled,
   isGitRepo,
+  isStrictLegacySpannerHook,
   DEFAULT_SYNC_HOOKS,
+  WINDOWS_SYNC_HOOKS,
   type GitHookName,
   type GitHookResult,
 } from './git-hooks';

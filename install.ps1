@@ -9,8 +9,17 @@ param(
   # offered interactively when the menu ends with nothing selected.
   [switch]$Uninstall,
   # Pin the repo ref (branch or tag) instead of main - e.g. -Ref v0.1.20-win.1.
-  [string]$Ref = ""
+  [string]$Ref = "",
+  # Persistent toggle for local working-tree sync (live watch + MCP catch-up + untracked files).
+  [ValidateSet("", "on", "off")]
+  [string]$WorkingTree = "",
+  # Shorthand for -WorkingTree off (manual/tracked-only mode).
+  [switch]$NoWorkingTree
 )
+
+if ($NoWorkingTree -and $WorkingTree -eq "") {
+  $WorkingTree = "off"
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -497,22 +506,32 @@ if (Test-Path (Join-Path $dbDirPath "registry.db")) {
 } else {
   $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
   $cfg = [ordered]@{ backend = "sqlite"; dbDir = $dbDirPath }
+  if ($WorkingTree -ne "") {
+    $cfg["workingTreeSync"] = ($WorkingTree -eq "on")
+  }
   [System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
   $cfgStatus = "sqlite backend (fallback write)"
 }
 
+if ($WorkingTree -ne "") {
+  spannercg working-tree $WorkingTree | Out-Null
+}
+$wtState = "on"
+try {
+  $parsedCfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+  if ($null -ne $parsedCfg.PSObject.Properties["workingTreeSync"] -and $parsedCfg.workingTreeSync -eq $false) {
+    $wtState = "off"
+  }
+} catch { }
+$wtSummary = if ($wtState -eq "on") { "on (live watch + untracked)" } else { "off (manual/tracked-only)" }
+
 $hookStatus = "skipped (no -RepoPath)"
 if ($RepoPath -ne "") {
-  $hookDir = Join-Path $RepoPath ".git\hooks"
-  New-Item -ItemType Directory -Force -Path $hookDir | Out-Null
-  # Copy-Item is a byte copy: LF endings land as-is (.gitattributes pins
-  # hooks/* to eol=lf inside the clone, so autocrlf can't CRLF-ify them).
-  foreach ($hook in @("post-checkout", "post-commit", "pre-push")) {
-    Copy-Item -Force (Join-Path $InstallDir "hooks\$hook") (Join-Path $hookDir $hook)
-  }
+  # Delegate to `spannercg hooks` so marker blocks preserve user hooks and honor core.hooksPath.
+  spannercg hooks "$RepoPath" | Out-Null
   $hookStatus = "3 hooks -> $RepoPath"
 }
-Show-Step 8 "config (sqlite) + hooks" "$cfgStatus; hooks: $hookStatus" 36
+Show-Step 8 "config (sqlite) + hooks" "$cfgStatus; working-tree: $wtState; hooks: $hookStatus" 36
 
 # -- summary ------------------------------------------------------------------------
 function Ver([string]$cmdline, [string]$fallback = "unknown") {
@@ -546,6 +565,7 @@ foreach ($t in $targets) {
 if ($pluginNote) { $sumLines += ("  {0,-11} {1}" -f (C 33 "note"), (C 33 $pluginNote)) }
 $sumLines += ("  {0,-11} {1}" -f (C 36 "config"), (C 32 "backend: sqlite"))
 $sumLines += ("  {0,-11} {1}" -f "", (C 90 $cfgPath))
+$sumLines += ("  {0,-11} {1}" -f (C 36 "work-tree"), (C $(if ($wtState -eq "on") { 32 } else { 33 }) $wtSummary))
 $sumLines += ("  {0,-11} {1}" -f (C 36 "data dir"), (C 90 (Join-Path $dataDir "sqlite")))
 $bw2 = 76; $in2 = $bw2 - 2
 $titleBar = " SUMMARY "

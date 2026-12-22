@@ -39,6 +39,9 @@ export interface GlobalSpannerConfig {
    *  registry.db and any local data files. Only meaningful with backend
    *  "sqlite"; absent ⇒ the platform default (see local-registry.ts). */
   dbDir?: string;
+  /** Persistent toggle for local working-tree behavior (live fs.watch,
+   *  MCP catch-up sync, and untracked file discovery). Defaults to true. */
+  workingTreeSync?: boolean;
 }
 
 /** Resolve the config directory: `%APPDATA%\spannercg` on Windows, else
@@ -77,6 +80,7 @@ export function readGlobalConfig(env: NodeJS.ProcessEnv = process.env): GlobalSp
         registryDatabase: typeof c.registryDatabase === 'string' ? c.registryDatabase : undefined,
         endpoint: typeof c.endpoint === 'string' ? c.endpoint : undefined,
         dbDir: typeof c.dbDir === 'string' ? c.dbDir : undefined,
+        workingTreeSync: typeof c.workingTreeSync === 'boolean' ? c.workingTreeSync : undefined,
       };
     }
     process.stderr.write(`[spannercg] Warning: ignoring malformed config file at ${cfgPath} (expected a JSON object).\n`);
@@ -183,4 +187,38 @@ export function resolveGlobalDefault(env: NodeJS.ProcessEnv = process.env): Glob
     registryDatabase: env.SPANNERCG_REGISTRY_DATABASE ?? file.registryDatabase,
     endpoint: env.SPANNERCG_SPANNER_ENDPOINT ?? file.endpoint,
   };
+}
+
+/**
+ * Resolve whether local working-tree behavior (live fs.watch, MCP catch-up sync,
+ * and untracked working-tree file discovery) is enabled.
+ *
+ * Precedence:
+ *  1. `SPANNERCG_WORKING_TREE` env var (`0|false|off` or `1|true|on`)
+ *  2. Machine config `workingTreeSync` (written by `spannercg working-tree on|off`)
+ *  3. Default: `true`
+ */
+export function resolveWorkingTreeSync(
+  env?: NodeJS.ProcessEnv,
+  opts?: { allowDefaultFileFallback?: boolean }
+): { enabled: boolean; source: 'env' | 'config' | 'default' } {
+  const e = env ?? process.env;
+  const raw = e.SPANNERCG_WORKING_TREE?.trim().toLowerCase();
+  if (raw === '0' || raw === 'false' || raw === 'off') {
+    return { enabled: false, source: 'env' };
+  }
+  if (raw === '1' || raw === 'true' || raw === 'on') {
+    return { enabled: true, source: 'env' };
+  }
+  const canReadFile =
+    env === undefined ||
+    opts?.allowDefaultFileFallback === true ||
+    Boolean(e.APPDATA || e.XDG_CONFIG_HOME);
+  if (canReadFile) {
+    const val = readGlobalConfig(e).workingTreeSync;
+    if (typeof val === 'boolean') {
+      return { enabled: val, source: 'config' };
+    }
+  }
+  return { enabled: true, source: 'default' };
 }

@@ -27,7 +27,7 @@ import { ToolHandler } from './tools';
 import { QueryPool, resolvePoolSize } from './query-pool';
 import { RepoRouter } from './repo-router';
 import { clearAttachCaches, resolveRegistryCoords } from '../db/attach-resolver';
-import { globalConfigPath } from '../setup/global-config';
+import { globalConfigPath, resolveWorkingTreeSync } from '../setup/global-config';
 
 // Lazy-load the heavy SpannerCG chain (sqlite + query/graph/context layers) OFF
 // the MCP startup path. It's only needed once a tool actually opens a project —
@@ -157,6 +157,16 @@ export class MCPEngine {
       this.toolHandler.clearDefaultCodeGraph();
     }
     this.configureRepoRouter(this.projectPath ?? process.cwd());
+    if (this.cg && !this.cg.isAttached()) {
+      const disabledReason = watchDisabledReason(this.projectPath ?? process.cwd());
+      if (disabledReason && this.watcherStarted) {
+        try { this.cg.unwatch(); } catch { /* ignore */ }
+        this.watcherStarted = false;
+        process.stderr.write(`[SpannerCG MCP] File watcher stopped (${disabledReason}).\n`);
+      } else if (!disabledReason && !this.watcherStarted && this.opts.watch) {
+        this.startWatching();
+      }
+    }
   }
 
   /** Whether the default project's SpannerCG is open. */
@@ -396,6 +406,10 @@ export class MCPEngine {
   private catchUpSync(): void {
     const cg = this.cg;
     if (!cg) return;
+    if (process.env.SPANNERCG_FORCE_WATCH !== '1' && !resolveWorkingTreeSync().enabled) {
+      process.stderr.write('[SpannerCG MCP] Catch-up sync skipped — working-tree sync is disabled.\n');
+      return;
+    }
     const p = cg
       .sync()
       .then((result) => {

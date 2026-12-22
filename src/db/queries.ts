@@ -517,6 +517,8 @@ export class QueryBuilder {
     nodes: Node[];
     edges: Edge[];
     refs: UnresolvedReference[];
+    extraEdges?: Edge[];
+    extraRefs?: UnresolvedReference[];
     file: FileRecord;
   }): void {
     this.db.transaction(() => {
@@ -544,7 +546,13 @@ export class QueryBuilder {
           rows
         );
       }
+      if (bundle.extraEdges && bundle.extraEdges.length > 0) {
+        this.insertEdges(bundle.extraEdges);
+      }
       if (bundle.refs.length > 0) this.insertUnresolvedRefsBatch(bundle.refs);
+      if (bundle.extraRefs && bundle.extraRefs.length > 0) {
+        this.insertUnresolvedRefsBatch(bundle.extraRefs);
+      }
       this.upsertFile(bundle.file);
     })();
   }

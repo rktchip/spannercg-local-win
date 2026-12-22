@@ -35,6 +35,7 @@ import { StoreWriter, StoreBundle, finalizeStoreBundle } from './store-writer';
 import { materializeKernelResult } from './kernel';
 import { detectLanguage, isSourceFile, isLanguageSupported, isFileLevelOnlyLanguage, initGrammars, loadGrammarsForLanguages, readGrammarWasmBytes } from './grammars';
 import { loadExtensionOverrides, loadIncludeIgnoredPatterns, loadExcludePatterns, loadIncludePatterns } from '../project-config';
+import { resolveWorkingTreeSync } from '../setup/global-config';
 import { isCodeGraphDataDir } from '../directory';
 import { logDebug, logWarn } from '../errors';
 import { validatePathWithinRoot, normalizePath } from '../utils';
@@ -986,25 +987,28 @@ function collectGitFiles(repoDir: string, prefix: string, files: Set<string>, em
   // Untracked files (submodules manage their own untracked state). Embedded git
   // repos surface here as a single "subdir/" entry that git refuses to descend
   // into — recurse into those as their own repos so their source gets indexed.
-  const untracked = execFileSync('git', ['ls-files', '-z', '-o', '--exclude-standard'], gitOpts);
-  for (const rel of untracked.split('\0')) {
-    if (!rel) continue;
-    if (rel.endsWith('/')) {
-      // git only emits a trailing-slash directory entry for an embedded repo.
-      // Guard with a .git check anyway, and skip anything else exactly as git
-      // itself skips it (we never descend into a non-repo opaque dir). Never
-      // descend into default-ignored locations — an embedded repo inside
-      // node_modules is an npm git-dependency, not project code.
-      const childDir = path.join(repoDir, rel);
-      // A git worktree surfaces here as an opaque untracked dir too — skip it,
-      // it's a duplicate working view of an already-indexed repo (#848).
-      if (classifyGitDir(childDir) === 'embedded' && !defaultsOnlyIgnore().ignores(rel)) {
-        embeddedRoots?.add(normalizePath(prefix + rel));
-        collectGitFiles(childDir, prefix + rel, files, embeddedRoots, includeIgnored);
+  // Skipped when working-tree sync is explicitly disabled (`spannercg working-tree off`).
+  if (resolveWorkingTreeSync().enabled) {
+    const untracked = execFileSync('git', ['ls-files', '-z', '-o', '--exclude-standard'], gitOpts);
+    for (const rel of untracked.split('\0')) {
+      if (!rel) continue;
+      if (rel.endsWith('/')) {
+        // git only emits a trailing-slash directory entry for an embedded repo.
+        // Guard with a .git check anyway, and skip anything else exactly as git
+        // itself skips it (we never descend into a non-repo opaque dir). Never
+        // descend into default-ignored locations — an embedded repo inside
+        // node_modules is an npm git-dependency, not project code.
+        const childDir = path.join(repoDir, rel);
+        // A git worktree surfaces here as an opaque untracked dir too — skip it,
+        // it's a duplicate working view of an already-indexed repo (#848).
+        if (classifyGitDir(childDir) === 'embedded' && !defaultsOnlyIgnore().ignores(rel)) {
+          embeddedRoots?.add(normalizePath(prefix + rel));
+          collectGitFiles(childDir, prefix + rel, files, embeddedRoots, includeIgnored);
+        }
+        continue;
       }
-      continue;
+      files.add(normalizePath(prefix + rel));
     }
-    files.add(normalizePath(prefix + rel));
   }
 
   // Gitlink entries (mode 160000) that --recurse-submodules left unexpanded —
@@ -1190,7 +1194,9 @@ function collectGitStatus(repoDir: string, prefix: string, out: GitChanges, over
     if (exclude && exclude.ignores(filePath)) continue;
 
     if (statusCode === '??') {
-      out.added.push(filePath);
+      if (resolveWorkingTreeSync().enabled) {
+        out.added.push(filePath);
+      }
     } else {
       // M, MM, AM, A (staged), etc. — treat as modified
       out.modified.push(filePath);
@@ -2477,13 +2483,19 @@ export class ExtractionOrchestrator {
       validEdges.length <= STORE_CHUNK &&
       validRefs.length <= STORE_CHUNK;
     if (fitsOneChunk) {
-      // Snapshot/re-resolution of cross-file incoming edges (below) still runs
-      // for the sync path; on a fresh bulk index crossFileIncomingEdges is [].
+      // Snapshot/re-resolution of cross-file incoming edges runs INSIDE the same
+      // transaction as delete + insert so concurrent WAL readers never observe
+      // missing callers and a mid-write crash rolls back cleanly.
+      const { reinserted, resurrected } = crossFileIncomingEdges.length > 0
+        ? this.prepareCrossFileReattach(crossFileIncomingEdges, validNodes)
+        : { reinserted: [], resurrected: [] };
       this.queries.storeFileBundle({
         replaceFilePath: existingFile ? filePath : undefined,
         nodes: validNodes,
         edges: validEdges,
         refs: validRefs,
+        extraEdges: reinserted,
+        extraRefs: resurrected,
         file: {
           path: filePath,
           contentHash,
@@ -2495,9 +2507,6 @@ export class ExtractionOrchestrator {
           errors: result.errors.length > 0 ? result.errors : undefined,
         },
       });
-      if (crossFileIncomingEdges.length > 0) {
-        this.reattachCrossFileEdges(crossFileIncomingEdges, validNodes);
-      }
       return;
     }
 
@@ -2617,10 +2626,10 @@ export class ExtractionOrchestrator {
    * unresolved ref (#1240's removal-side counterpart) when the edge carries
    * its refName stamp.
    */
-  private reattachCrossFileEdges(
+  private prepareCrossFileReattach(
     crossFileIncomingEdges: Array<Edge & { targetKind: string; targetName: string; sourceFilePath: string; sourceLanguage: Language }>,
     validNodes: Node[]
-  ): void {
+  ): { reinserted: Edge[]; resurrected: UnresolvedReference[] } {
     const newNodesByKindName = new Map<string, string>();
     for (const n of validNodes) {
       newNodesByKindName.set(`${n.kind}\0${n.name}`, n.id);
@@ -2636,6 +2645,14 @@ export class ExtractionOrchestrator {
         if (ref) resurrected.push(ref);
       }
     }
+    return { reinserted, resurrected };
+  }
+
+  private reattachCrossFileEdges(
+    crossFileIncomingEdges: Array<Edge & { targetKind: string; targetName: string; sourceFilePath: string; sourceLanguage: Language }>,
+    validNodes: Node[]
+  ): void {
+    const { reinserted, resurrected } = this.prepareCrossFileReattach(crossFileIncomingEdges, validNodes);
     if (reinserted.length > 0) {
       this.queries.insertEdges(reinserted);
     }
