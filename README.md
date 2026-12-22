@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/in
 > **Just pushed and need the latest immediately?** `raw.githubusercontent.com`
 > can serve a CDN-cached copy for a few minutes. Append a dummy query string to
 > force a fresh fetch: `.../main/install.ps1?v=2`. The tagline's build stamp
-> (e.g. `[build 12-21o rktchip]`) shows which version actually ran.
+> (e.g. `[build 12-22i rktchip]`) shows which version actually ran.
 
 What the installer does:
 1. Verifies git and node (>= 22.16) are installed.
@@ -94,6 +94,8 @@ on Windows, follow these exact **non-interactive** steps (do **not** pipe
    - Pass `-RepoPath "C:\path\to\repo"` to wire git hooks during install (safe to re-run; preserves existing user hooks).
    - Pass `-Ref <tag-or-branch>` to pin a specific version.
    - Pass `-NoCompanionSkill` to skip installing the optional Antigravity `spannercg-local-win` companion skill (Google's official `spannercg` plugin is never modified either way).
+   - Pass `-UpdatePlugin` to force-reinstall Google's official Antigravity plugin on re-runs (skipped automatically once present).
+   - If PowerShell blocks `spannercg.ps1` due to default `Restricted` ExecutionPolicy, run `spannercg.cmd` instead (or run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once).
 
 3. **Verify the installation** (must exit 0):
    ```powershell
@@ -194,7 +196,7 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
   `fs.watch` on Windows (supports `--debounce <ms>` in `100-60000`).
 - `install.ps1 -WorkingTree on|off` (or `-NoWorkingTree`) — set the persistent
   working-tree sync mode while installing or re-running the installer.
-- `spannercg processes` (alias `ps`) — list running SpannerCG `serve --mcp`
+- `spannercg processes` (aliases `ps`, `running`) — list running SpannerCG `serve --mcp`
   processes and lockfiles that may hold `spannercg.db` open on Windows (`--json`
   supported).
 - `spannercg stop [path]` — stop all running SpannerCG daemons and `serve --mcp`
