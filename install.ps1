@@ -18,7 +18,9 @@ param(
   # Skip installing the optional Antigravity companion skill (spannercg-local-win).
   [switch]$NoCompanionSkill,
   # Skip downloading the optional prebuilt native Rust kernel (keep WASM fallback).
-  [switch]$NoNativeKernel
+  [switch]$NoNativeKernel,
+  # Force re-running `agy plugin install` even when the official plugin is already present.
+  [switch]$UpdatePlugin
 )
 
 if ($NoWorkingTree -and $WorkingTree -eq "") {
@@ -148,7 +150,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   }
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
-$buildTag = "[build 12-22g rktchip]"
+$buildTag = "[build 12-22h rktchip]"
 Write-Host (C 90 ($buildTag.PadLeft($GW)))
 Write-Host ""
 Write-Host (C 37 "   Local code graph for AI agents - SQLite, MCP & Rust kernel")
@@ -287,12 +289,23 @@ Show-Step 2 $step2Label $repoStatus 36
 # -- 3 - build + link the CLI ----------------------------------------------------
 $step3Sw = [System.Diagnostics.Stopwatch]::StartNew()
 $step3Label = "npm ci + build + link"
-$rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm ci" -CommandLine "npm ci" -WorkDir $InstallDir
-if ($rc -ne 0) { throw "npm ci failed (exit $rc)" }
-$rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm run build" -CommandLine "npm run build" -WorkDir $InstallDir
-if ($rc -ne 0) { throw "npm run build failed (exit $rc)" }
-$rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm link" -CommandLine "npm link" -WorkDir $InstallDir
-if ($rc -ne 0) { throw "npm link failed (exit $rc)" }
+$needsBuild = -not (
+  ($repoStatus -like "already at *") -and
+  (Test-Path (Join-Path $InstallDir "node_modules")) -and
+  (Test-Path (Join-Path $InstallDir "dist\bin\codegraph.js")) -and
+  [bool](Get-Command "spannercg.cmd" -ErrorAction SilentlyContinue)
+)
+if ($needsBuild) {
+  $rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm ci" -CommandLine "npm ci" -WorkDir $InstallDir
+  if ($rc -ne 0) { throw "npm ci failed (exit $rc)" }
+  $rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm run build" -CommandLine "npm run build" -WorkDir $InstallDir
+  if ($rc -ne 0) { throw "npm run build failed (exit $rc)" }
+  $rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm link" -CommandLine "npm link" -WorkDir $InstallDir
+  if ($rc -ne 0) { throw "npm link failed (exit $rc)" }
+  $buildNote = "spannercg linked"
+} else {
+  $buildNote = "up to date (build skipped)"
+}
 
 # Stream a file download with an inline single-line progress bar (bar, MB, speed, ETA).
 # Avoids PowerShell 5.1's top-of-window Invoke-WebRequest byte-counter overlay.
@@ -450,7 +463,7 @@ if ($kernelStatus -like "native*" -and (Test-Path $kDest)) {
 }
 $step3Sw.Stop()
 $step3Time = "{0:N1}s" -f $step3Sw.Elapsed.TotalSeconds
-Show-Step 3 "npm ci + build + link" "spannercg linked ($step3Time); $kernelStatus"
+Show-Step 3 "npm ci + build + link" "$buildNote ($step3Time); $kernelStatus"
 
 # -- 4 - agent selection (checkbox menu) ------------------------------------------
 # Target table mirrors the upstream installer registry (src/installer/targets).
@@ -704,22 +717,41 @@ if ($selected -contains "antigravity") {
       [Environment]::SetEnvironmentVariable("Path", "$agyBin;$userPath", "User")
     }
   }
-  # Capture through cmd with streams nulled: the raw agy output (incl. the
-  # scary-looking folder-lock "Error:" line on re-runs) stays out of the
-  # console; the step line + summary note carry the truth.
-  $plugRc = Run-StepCmd -Index 7 -Label "Antigravity extras" -SubStep "agy plugin install" -CommandLine "agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin"
-  if (-not (Test-Path "$pluginDir\plugin.json")) {
-    throw "agy plugin install failed - the spannercg plugin is not present under $pluginDir."
+  $pluginLocked = $false
+  $pluginLabel = "official plugin"
+  if ((Test-Path "$pluginDir\plugin.json") -and (-not $UpdatePlugin)) {
+    $pluginLabel = "official plugin (up to date)"
+  } else {
+    # Capture through cmd with streams nulled: the raw agy output (incl. the
+    # scary-looking folder-lock "Error:" line on re-runs) stays out of the
+    # console; the step line + summary note carry the truth.
+    $plugRc = Run-StepCmd -Index 7 -Label "Antigravity extras" -SubStep "agy plugin install" -CommandLine "agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin"
+    if (-not (Test-Path "$pluginDir\plugin.json")) {
+      throw "agy plugin install failed - the spannercg plugin is not present under $pluginDir."
+    }
+    $pluginLocked = ($plugRc -ne 0)
   }
-  $pluginLocked = ($plugRc -ne 0)
   $skillStatus = ""
   if ($NoCompanionSkill) {
     if (Test-Path $companionSkillDir) { Remove-Item $companionSkillDir -Recurse -Force -ErrorAction SilentlyContinue }
     $skillStatus = ", companion skill skipped"
   } elseif (Test-Path $companionSkillSrc) {
-    New-Item -ItemType Directory -Force -Path $companionSkillDir | Out-Null
-    Copy-Item -Force $companionSkillSrc (Join-Path $companionSkillDir "SKILL.md")
-    $skillStatus = ", companion skill installed"
+    $skillDst = Join-Path $companionSkillDir "SKILL.md"
+    $skillSame = $false
+    if (Test-Path $skillDst) {
+      try {
+        $srcH = (Get-FileHash -Algorithm SHA256 $companionSkillSrc).Hash
+        $dstH = (Get-FileHash -Algorithm SHA256 $skillDst).Hash
+        $skillSame = ($srcH -eq $dstH)
+      } catch { }
+    }
+    if ($skillSame) {
+      $skillStatus = ", companion skill (up to date)"
+    } else {
+      New-Item -ItemType Directory -Force -Path $companionSkillDir | Out-Null
+      Copy-Item -Force $companionSkillSrc $skillDst
+      $skillStatus = ", companion skill installed"
+    }
   }
   $agyVerInline = ""
   try {
@@ -732,7 +764,7 @@ if ($selected -contains "antigravity") {
     $pluginNote = "plugin update skipped - folder locked; copy kept"
     Show-Step 7 "Antigravity extras" "agy$agyVerInline, official plugin (locked-note)$skillStatus" 33
   } else {
-    Show-Step 7 "Antigravity extras" "agy$agyVerInline, official plugin$skillStatus" 32
+    Show-Step 7 "Antigravity extras" "agy$agyVerInline, $pluginLabel$skillStatus" 32
   }
 } else {
   # Box unchecked on a re-run: remove the plugin + companion skill too (MCP
