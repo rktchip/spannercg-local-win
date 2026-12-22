@@ -449,7 +449,7 @@ impl<'t> Walker<'t> {
         let scopes = std::mem::take(&mut self.value_scopes);
         let mut targets = std::mem::take(&mut self.fs_values);
         let counts = std::mem::take(&mut self.fs_value_counts);
-        if !self.variant.value_refs() || std::env::var("SPANNERCG_VALUE_REFS").or_else(|_| env::var("CODEGRAPH_VALUE_REFS")).as_deref() == Ok("0") {
+        if !self.variant.value_refs() || std::env::var("SPANNERCG_VALUE_REFS").or_else(|_| std::env::var("CODEGRAPH_VALUE_REFS")).as_deref() == Ok("0") {
             return;
         }
         if targets.is_empty() || scopes.is_empty() || util::is_generated_file(self.file_path) {
