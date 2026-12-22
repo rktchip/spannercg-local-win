@@ -4233,7 +4233,21 @@ program
     try {
       const { getKernel } = await import('../extraction/kernel/loader');
       const kernel = getKernel();
-      ok(kernel ? 'parser engine: native codegraph-kernel' : 'parser engine: web-tree-sitter (WASM fallback)');
+      if (kernel) {
+        const info = kernel.contractInfo();
+        const langCount = info.languages?.length ?? 0;
+        const platArch = `${process.platform}-${process.arch}`;
+        let sizeSuffix = '';
+        try {
+          const candidate = path.resolve(__dirname, '..', '..', 'codegraph-kernel', 'prebuilds', platArch, 'codegraph-kernel.node');
+          if (fs.existsSync(candidate)) {
+            sizeSuffix = `, ${(fs.statSync(candidate).size / 1024 / 1024).toFixed(1)} MB`;
+          }
+        } catch { /* advisory */ }
+        ok(`parser engine: native Rust codegraph-kernel v${info.kernelVersion} (ABI ${info.abiVersion}, ${langCount} langs, ${platArch}${sizeSuffix})`);
+      } else {
+        ok('parser engine: web-tree-sitter (WASM fallback)');
+      }
     } catch (e: any) {
       ok(`parser engine: web-tree-sitter WASM (${e?.message ?? e})`);
     }

@@ -148,8 +148,11 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   }
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
+$buildTag = "[build 12-22e rktchip]"
+Write-Host (C 90 ($buildTag.PadLeft($GW)))
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22d rktchip]")
+Write-Host (C 37 "   Local code graph for AI agents - SQLite, MCP & Rust kernel")
+Write-Host (C 36 "   Windows-native, SpannerCG-compatible  |  No cloud, no Docker")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -411,6 +414,21 @@ if ($NoNativeKernel) {
       Write-Host ("`r" + (" " * 78) + "`r") -NoNewline
     }
   }
+}
+# Enrich native kernel status with version, ABI, platform, language count, and size.
+if ($kernelStatus -like "native*" -and (Test-Path $kDest)) {
+  $kSizeMb = "{0:N1} MB" -f ((Get-Item $kDest).Length / 1MB)
+  $kMeta = ""
+  try {
+    $kJson = (& node -e "try{const k=require(process.argv[1]);const i=k.contractInfo();console.log(JSON.stringify({v:i.kernelVersion,a:i.abiVersion,l:(i.languages||[]).length}))}catch{}" $kDest 2>$null | Select-Object -First 1)
+    if ($kJson) {
+      $ki = $kJson | ConvertFrom-Json
+      $kMeta = "v$($ki.v), ABI $($ki.a), $($ki.l) langs, $kPlat, $kSizeMb"
+    }
+  } catch { }
+  if (-not $kMeta) { $kMeta = "$kPlat, $kSizeMb" }
+  $kTag = if ($kernelStatus -like "*prebuilt*") { "prebuilt" } elseif ($kernelStatus -like "*up to date*") { "up to date" } else { "local" }
+  $kernelStatus = "native Rust kernel $kMeta ($kTag)"
 }
 Show-Step 3 "npm ci + build + link" "spannercg linked; $kernelStatus"
 
@@ -801,7 +819,7 @@ Write-Host ("  " + (C 36 "solo-dev commands:") + (C 90 "  spannercg doctor | wor
 Write-Host ""
 Write-Host ("  " + (C 36 "optional - git hooks:") + (C 90 " auto-refresh the graph on checkout / commit / push"))
 Write-Host ("  " + (C 33 "spannercg hooks") + (C 90 "  inside a repo   (or:  spannercg hooks C:\path\to\repo)"))
-Write-Host ("  " + (C 90 "(copies 3 hooks into that repo's .git\hooks - local only; GitHub is not involved)"))
+Write-Host ("  " + (C 90 "(merges 3 non-blocking hooks into .git\hooks; preserves existing user hooks)"))
 Write-Host ""
 Write-Host ((C 32 ([string]$CHECK)) + (C 32 " Done - everything is local node:sqlite. No server, no Docker.") )
 Write-Host ""
