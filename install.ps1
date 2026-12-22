@@ -149,7 +149,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22a rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22b rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -223,17 +223,54 @@ if (Test-Path "$InstallDir\.git") {
 Show-Step 2 "repo (clone/update)" $repoStatus 36
 
 # -- 3 - build + link the CLI ----------------------------------------------------
-Push-Location $InstallDir
-try {
-  $rc = Run-Cmd "npm ci >nul 2>&1"
-  if ($rc -ne 0) { throw "npm ci failed (exit $rc)" }
-  $rc = Run-Cmd "npm run build >nul 2>&1"
-  if ($rc -ne 0) { throw "npm run build failed (exit $rc)" }
-  $rc = Run-Cmd "npm link >nul 2>&1"
-  if ($rc -ne 0) { throw "npm link failed (exit $rc)" }
-} finally {
-  Pop-Location
+function Run-StepCmd {
+  param(
+    [int]$Index,
+    [string]$Label,
+    [string]$SubStep,
+    [string]$CommandLine,
+    [string]$WorkDir
+  )
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "cmd.exe"
+  $psi.Arguments = "/c $CommandLine >nul 2>&1"
+  $psi.WorkingDirectory = $WorkDir
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $proc = [System.Diagnostics.Process]::Start($psi)
+  $frames = @("|", "/", "-", "\")
+  $fi = 0
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $isRedir = $false
+  try { $isRedir = [Console]::IsOutputRedirected } catch { $isRedir = $true }
+  try {
+    while (-not $proc.WaitForExit(150)) {
+      if (-not $isRedir) {
+        $f = $frames[$fi % $frames.Length]
+        $fi++
+        $el = "{0:N1}s" -f $sw.Elapsed.TotalSeconds
+        $line = "{0}/{1}  {2}  [{3}] {4} ({5})" -f $Index, $TotalSteps, $Label.PadRight(30), $f, $SubStep, $el
+        Write-Host ("`r" + (PadBox $line 78)) -NoNewline
+      }
+    }
+    $proc.WaitForExit()
+    if (-not $isRedir) {
+      Write-Host ("`r" + (" " * 78) + "`r") -NoNewline
+    }
+    return $proc.ExitCode
+  } finally {
+    $sw.Stop()
+    if ($proc) { $proc.Dispose() }
+  }
 }
+
+$step3Label = "npm ci + build + link"
+$rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm ci" -CommandLine "npm ci" -WorkDir $InstallDir
+if ($rc -ne 0) { throw "npm ci failed (exit $rc)" }
+$rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm run build" -CommandLine "npm run build" -WorkDir $InstallDir
+if ($rc -ne 0) { throw "npm run build failed (exit $rc)" }
+$rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm link" -CommandLine "npm link" -WorkDir $InstallDir
+if ($rc -ne 0) { throw "npm link failed (exit $rc)" }
 
 # Stream a file download with an inline single-line progress bar (bar, MB, speed, ETA).
 # Avoids PowerShell 5.1's top-of-window Invoke-WebRequest byte-counter overlay.
@@ -323,6 +360,12 @@ if ($NoNativeKernel) {
   $savedProg = $ProgressPreference
   try {
     $ProgressPreference = "SilentlyContinue"
+    $isRedir = $false
+    try { $isRedir = [Console]::IsOutputRedirected } catch { $isRedir = $true }
+    if (-not $isRedir) {
+      $chkLine = "{0}/{1}  {2}  checking kernel release..." -f 3, $TotalSteps, $step3Label.PadRight(30)
+      Write-Host ("`r" + (PadBox $chkLine 78)) -NoNewline
+    }
     $shaResp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$baseUrl/$assetName.sha256"
     $shaRaw = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
     $shaText = $shaRaw.Trim()
@@ -359,6 +402,11 @@ if ($NoNativeKernel) {
     }
   } finally {
     $ProgressPreference = $savedProg
+    $isRedir = $false
+    try { $isRedir = [Console]::IsOutputRedirected } catch { $isRedir = $true }
+    if (-not $isRedir) {
+      Write-Host ("`r" + (" " * 78) + "`r") -NoNewline
+    }
   }
 }
 Show-Step 3 "npm ci + build + link" "spannercg linked; $kernelStatus"
