@@ -1,0 +1,92 @@
+name: Release Windows Native Kernel
+
+on:
+  push:
+    tags:
+      - 'v*-win*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create/update (e.g. v0.1.19-win.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-win32-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: codegraph-kernel -> target
+
+      - name: Install dependencies and build TypeScript
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build native Windows extraction kernel
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-kernel.ps1 -Target x86_64-pc-windows-msvc -Platform win32-x64
+
+      - name: Verify kernel contract and WASM parity
+        shell: pwsh
+        run: |
+          $env:SPANNERCG_KERNEL_EXPECT = "1"
+          npx vitest run __tests__/kernel-scaffold.test.ts
+          node scripts/kernel-parity.mjs src
+
+      - name: Prepare release asset and SHA-256 checksum
+        shell: pwsh
+        run: |
+          $src = "codegraph-kernel\prebuilds\win32-x64\codegraph-kernel.node"
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $asset = "release-assets\codegraph-kernel-win32-x64.node"
+          Copy-Item -Force $src $asset
+          $hash = (Get-FileHash -Algorithm SHA256 $asset).Hash.ToLowerInvariant()
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText("$asset.sha256", "$hash  codegraph-kernel-win32-x64.node`n", $utf8NoBom)
+          Get-Content "$asset.sha256"
+
+      - name: Upload assets to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG }
+          if (-not $tag) { throw "No release tag resolved." }
+          $exists = $true
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+          if (-not $exists) {
+            gh release create $tag `
+              "release-assets\codegraph-kernel-win32-x64.node" `
+              "release-assets\codegraph-kernel-win32-x64.node.sha256" `
+              --title "spannercg-local-win $tag" `
+              --notes "Prebuilt Windows x64 native Rust extraction kernel (codegraph-kernel.node) with SHA-256 verification. Used automatically by install.ps1 with transparent web-tree-sitter WASM fallback."
+          } else {
+            gh release upload $tag `
+              "release-assets\codegraph-kernel-win32-x64.node" `
+              "release-assets\codegraph-kernel-win32-x64.node.sha256" `
+              --clobber
+          }

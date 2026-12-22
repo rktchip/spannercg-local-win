@@ -16,7 +16,9 @@ param(
   # Shorthand for -WorkingTree off (manual/tracked-only mode).
   [switch]$NoWorkingTree,
   # Skip installing the optional Antigravity companion skill (spannercg-local-win).
-  [switch]$NoCompanionSkill
+  [switch]$NoCompanionSkill,
+  # Skip downloading the optional prebuilt native Rust kernel (keep WASM fallback).
+  [switch]$NoNativeKernel
 )
 
 if ($NoWorkingTree -and $WorkingTree -eq "") {
@@ -147,7 +149,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21n rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21o rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -232,7 +234,59 @@ try {
 } finally {
   Pop-Location
 }
-Show-Step 3 "npm ci + build + link" "spannercg linked"
+
+# Optional prebuilt native Rust kernel download (SHA-256 verified, silent WASM fallback).
+$kernelStatus = "web-tree-sitter (WASM)"
+$kPlat = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "win32-arm64" } else { "win32-x64" }
+$kDestDir = Join-Path $InstallDir "codegraph-kernel\prebuilds\$kPlat"
+$kDest = Join-Path $kDestDir "codegraph-kernel.node"
+if ($NoNativeKernel) {
+  if (Test-Path $kDest) { Remove-Item -Force $kDest -ErrorAction SilentlyContinue }
+  $kernelStatus = "web-tree-sitter WASM (-NoNativeKernel)"
+} elseif ($RepoUrl -match "github\.com/([^/]+/[^/]+?)(?:\.git)?/?$") {
+  $ghSlug = $Matches[1]
+  $assetName = "codegraph-kernel-$kPlat.node"
+  $baseUrl = if ($Ref -like "v*") {
+    "https://github.com/$ghSlug/releases/download/$Ref"
+  } else {
+    "https://github.com/$ghSlug/releases/latest/download"
+  }
+  try {
+    $shaText = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$baseUrl/$assetName.sha256").Content.Trim()
+    $expectedSha = ($shaText -split "\s+")[0].ToLowerInvariant()
+    if ($expectedSha -match "^[0-9a-f]{64}$") {
+      $alreadyGood = $false
+      if (Test-Path $kDest) {
+        $curSha = (Get-FileHash -Algorithm SHA256 $kDest).Hash.ToLowerInvariant()
+        if ($curSha -eq $expectedSha) { $alreadyGood = $true }
+      }
+      if ($alreadyGood) {
+        $kernelStatus = "native codegraph-kernel (up to date)"
+      } else {
+        $kTmp = Join-Path $env:TEMP ("spannercg-kernel-" + [guid]::NewGuid().ToString("N").Substring(0,8) + ".node")
+        try {
+          Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 "$baseUrl/$assetName" -OutFile $kTmp
+          $gotSha = (Get-FileHash -Algorithm SHA256 $kTmp).Hash.ToLowerInvariant()
+          if ($gotSha -ne $expectedSha) {
+            throw "SHA-256 mismatch for $assetName"
+          }
+          New-Item -ItemType Directory -Force -Path $kDestDir | Out-Null
+          Move-Item -Force $kTmp $kDest
+          $kernelStatus = "native codegraph-kernel (prebuilt)"
+        } finally {
+          if (Test-Path $kTmp) { Remove-Item -Force $kTmp -ErrorAction SilentlyContinue }
+        }
+      }
+    }
+  } catch {
+    if (Test-Path $kDest) {
+      $kernelStatus = "native codegraph-kernel (local)"
+    } else {
+      $kernelStatus = "web-tree-sitter (WASM fallback)"
+    }
+  }
+}
+Show-Step 3 "npm ci + build + link" "spannercg linked; $kernelStatus"
 
 # -- 4 - agent selection (checkbox menu) ------------------------------------------
 # Target table mirrors the upstream installer registry (src/installer/targets).
@@ -590,6 +644,7 @@ if ($pluginNote) { $sumLines += ("  {0,-11} {1}" -f (C 33 "note"), (C 33 $plugin
 $sumLines += ("  {0,-11} {1}" -f (C 36 "config"), (C 32 "backend: sqlite"))
 $sumLines += ("  {0,-11} {1}" -f "", (C 90 $cfgPath))
 $sumLines += ("  {0,-11} {1}" -f (C 36 "work-tree"), (C $(if ($wtState -eq "on") { 32 } else { 33 }) $wtSummary))
+$sumLines += ("  {0,-11} {1}" -f (C 36 "parser"), (C $(if ($kernelStatus -like "native*") { 32 } else { 36 }) $kernelStatus))
 $sumLines += ("  {0,-11} {1}" -f (C 36 "data dir"), (C 90 (Join-Path $dataDir "sqlite")))
 $bw2 = 76; $in2 = $bw2 - 2
 $titleBar = " SUMMARY "

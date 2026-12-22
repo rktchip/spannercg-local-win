@@ -48,11 +48,11 @@ curl -fsSL https://raw.githubusercontent.com/rktchip/spannercg-local-win/main/in
 > **Just pushed and need the latest immediately?** `raw.githubusercontent.com`
 > can serve a CDN-cached copy for a few minutes. Append a dummy query string to
 > force a fresh fetch: `.../main/install.ps1?v=2`. The tagline's build stamp
-> (e.g. `[build 12-21n rktchip]`) shows which version actually ran.
+> (e.g. `[build 12-21o rktchip]`) shows which version actually ran.
 
 What the installer does:
 1. Verifies git and node (>= 22.16) are installed.
-2. Clones and builds this repo into %LOCALAPPDATA%\spannercg-local-win and links the spannercg CLI globally.
+2. Clones and builds this repo into `%LOCALAPPDATA%\spannercg-local-win`, links the `spannercg` CLI globally, and automatically downloads the SHA-256-verified prebuilt Windows native Rust kernel from GitHub Releases when available (falling back cleanly to `web-tree-sitter` WASM if offline or `-NoNativeKernel` is passed).
 3. Shows a checkbox menu of agents to configure (Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity, Kiro). Nothing is forced: detected agents are only pre-checked, undetected ones stay selectable for manual picks, and every box can be unchecked — a re-run with a box unchecked removes that agent's wiring. Headless runs take `-Agents claude,codex` / `-Agents all` / `-Agents none`; the no-TTY default is the detected set (Antigravity fallback on a fresh machine).
 4. Configures the selected agents with the upstream installer (`spannercg install -t ... -l global -y`); Antigravity additionally gets the `agy` CLI (if missing), Google's official `spannercg` plugin (kept untouched), and a lightweight progressive-disclosure companion skill (`~/.gemini/config/skills/spannercg-local-win/SKILL.md`, opt out with `-NoCompanionSkill`) so Antigravity discovers the fork's solo-dev CLI commands on demand without interfering with `spannercg_explore`.
 5. Re-running with a box unchecked REMOVES that agent's wiring (`spannercg uninstall --keep-cli` + `agy plugin uninstall spannercg`) — sibling servers in shared configs are never touched. Unchecking **all** boxes offers a complete removal (y/N prompt, or `-Uninstall` headless): CLI package, machine config, registry, and the clone.
@@ -177,9 +177,12 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
 - **Docs-to-code indexing (opt-in):** pass `--docs` to `index`/`sync` to
   persist `"indexDocs": true` in `spannercg.json` and link `.md`/`.mdx` headings
   and backticked symbols to code nodes (disable with `--no-docs`).
-- **Native Rust kernel on Windows (optional):** `npm run build:kernel:win`
-  builds and stages `codegraph-kernel.node` (falls back to `web-tree-sitter`
-  WASM automatically if absent).
+- **Native Rust kernel on Windows (prebuilt + optional source build):**
+  `install.ps1` automatically fetches the SHA-256-verified prebuilt `win32-x64`
+  `codegraph-kernel.node` from GitHub Releases (~2× faster cold indexing; pass
+  `-NoNativeKernel` to force WASM, or run `npm run build:kernel:win` to compile
+  from source with Rust). Falls back to `web-tree-sitter` WASM automatically if
+  absent.
 
 ## Maintenance & pinning
 
