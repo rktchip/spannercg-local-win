@@ -3913,22 +3913,45 @@ program
     }
     const hooksDst = path.join(hooksRoot, 'hooks');
     fs.mkdirSync(hooksDst, { recursive: true });
+    const MARKER_BEGIN = '# >>> spannercg sync hook >>>';
+    const MARKER_END = '# <<< spannercg sync hook <<<';
+    const stripBlock = (text: string): string => {
+      const kept: string[] = [];
+      let inBlock = false;
+      for (const line of text.split('\n')) {
+        const t = line.trim();
+        if (t === MARKER_BEGIN) { inBlock = true; continue; }
+        if (t === MARKER_END) { inBlock = false; continue; }
+        if (!inBlock) kept.push(line);
+      }
+      return kept.join('\n');
+    };
     const copied: string[] = [];
     for (const h of ['post-checkout', 'post-commit', 'pre-push']) {
       const src = path.join(hooksSrc, h);
       if (!fs.existsSync(src)) continue;
       const dst = path.join(hooksDst, h);
-      // Byte copy: LF endings land as-is (.gitattributes pins hooks/* to eol=lf).
-      fs.copyFileSync(src, dst);
-      copied.push(h);
-      try {
-        if (!fs.readFileSync(dst, 'utf8').includes('spannercg')) {
-          info(`Note: ${h} existed and was not a SpannerCG hook - it was replaced.`);
+      const template = fs.readFileSync(src, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+      const body = template.startsWith('#!/bin/sh\n') ? template.slice('#!/bin/sh\n'.length) : template;
+      if (fs.existsSync(dst)) {
+        const existing = fs.readFileSync(dst, 'utf8').replace(/\r\n/g, '\n');
+        const base = stripBlock(existing).replace(/\s*$/, '');
+        if (existing.includes(MARKER_BEGIN)) {
+          fs.writeFileSync(dst, base.length > 0 ? `${base}\n\n${body}\n` : `#!/bin/sh\n${body}\n`, 'utf8');
+        } else if (base.includes('spannercg sync')) {
+          fs.writeFileSync(dst, `#!/bin/sh\n${body}\n`, 'utf8');
+        } else {
+          fs.writeFileSync(dst, base.length > 0 ? `${base}\n\n${body}\n` : `#!/bin/sh\n${body}\n`, 'utf8');
+          info(`Note: ${h} already existed — appended SpannerCG marker block without overwriting user content.`);
         }
-      } catch { /* ignore */ }
+      } else {
+        fs.writeFileSync(dst, `#!/bin/sh\n${body}\n`, 'utf8');
+      }
+      try { fs.chmodSync(dst, 0o755); } catch { /* Windows no-op */ }
+      copied.push(h);
     }
     info(`Installed ${copied.length} git hook(s) into ${hooksDst}: ${copied.join(', ')}`);
-    info('Graph auto-syncs on branch checkout, commit, and push.');
+    info('Graph auto-syncs in the background on branch checkout, commit, and push.');
   });
 
 program
@@ -3962,19 +3985,99 @@ program
       info('No git hooks directory - nothing to remove.');
       return;
     }
+    const MARKER_BEGIN = '# >>> spannercg sync hook >>>';
+    const MARKER_END = '# <<< spannercg sync hook <<<';
+    const stripBlock = (text: string): string => {
+      const kept: string[] = [];
+      let inBlock = false;
+      for (const line of text.split('\n')) {
+        const t = line.trim();
+        if (t === MARKER_BEGIN) { inBlock = true; continue; }
+        if (t === MARKER_END) { inBlock = false; continue; }
+        if (!inBlock) kept.push(line);
+      }
+      return kept.join('\n');
+    };
+    const isEffectivelyEmpty = (text: string): boolean =>
+      text.split('\n').map((l) => l.trim()).every((l) => l.length === 0 || l.startsWith('#!'));
     const removed: string[] = [];
     const kept: string[] = [];
     for (const h of ['post-checkout', 'post-commit', 'pre-push']) {
       const dst = path.join(hooksDst, h);
       if (!fs.existsSync(dst)) continue;
-      let isSpanner = false;
-      try { isSpanner = fs.readFileSync(dst, 'utf8').includes('spannercg'); } catch { /* ignore */ }
-      if (isSpanner) { fs.unlinkSync(dst); removed.push(h); }
-      else kept.push(h);
+      let content = '';
+      try { content = fs.readFileSync(dst, 'utf8').replace(/\r\n/g, '\n'); } catch { /* ignore */ }
+      if (content.includes(MARKER_BEGIN)) {
+        const stripped = stripBlock(content);
+        if (isEffectivelyEmpty(stripped)) {
+          fs.unlinkSync(dst);
+        } else {
+          fs.writeFileSync(dst, `${stripped.replace(/\s*$/, '')}\n`, 'utf8');
+        }
+        removed.push(h);
+      } else if (content.includes('spannercg')) {
+        fs.unlinkSync(dst);
+        removed.push(h);
+      } else {
+        kept.push(h);
+      }
     }
     if (removed.length) info(`Removed SpannerCG git hook(s): ${removed.join(', ')}`);
     if (kept.length) info(`Kept (not SpannerCG hooks): ${kept.join(', ')}`);
     if (!removed.length && !kept.length) info('No SpannerCG git hooks present - nothing to remove.');
+  });
+
+program
+  .command('watch [path]')
+  .description('Watch a local repository and incrementally sync working-tree changes in the foreground')
+  .option('--debounce <ms>', 'Debounce window in milliseconds (default 2000)', (v: string) => parseInt(v, 10))
+  .action(async (pathArg: string | undefined, options: { debounce?: number }) => {
+    const projectPath = resolveProjectPath(pathArg);
+    if (!isInitialized(projectPath)) {
+      error(`No local index found at ${projectPath} — run \`spannercg index\` first.`);
+      process.exitCode = 1;
+      return;
+    }
+    const { watchDisabledReason } = await import('../sync/watch-policy');
+    const disabled = watchDisabledReason(projectPath);
+    if (disabled) {
+      error(`File watcher disabled — ${disabled}. Set SPANNERCG_FORCE_WATCH=1 to override.`);
+      process.exitCode = 1;
+      return;
+    }
+    const { CodeGraph } = await import('../index');
+    const cg = await CodeGraph.open(projectPath);
+    const debounceMs = Number.isFinite(options.debounce) ? options.debounce : undefined;
+    info(`Watching ${projectPath}${debounceMs ? ` (debounce ${debounceMs}ms)` : ''} — press Ctrl+C to stop.`);
+    const started = cg.watch({
+      debounceMs,
+      onSyncComplete: (result: { filesChanged: number; durationMs: number }) => {
+        if (result.filesChanged > 0) {
+          info(`Synced ${result.filesChanged} file(s) in ${result.durationMs}ms`);
+        }
+      },
+      onSyncError: (err: Error) => {
+        error(`Sync error: ${err.message}`);
+      },
+      onDegraded: (reason: string) => {
+        error(`Watcher degraded — ${reason}`);
+      },
+    });
+    if (!started) {
+      cg.close();
+      error('File watcher unavailable on this platform.');
+      process.exitCode = 1;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const stop = () => {
+        try { cg.unwatch(); } catch { /* ignore */ }
+        try { cg.close(); } catch { /* ignore */ }
+        resolve();
+      };
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+    });
   });
 
 program
@@ -4042,6 +4145,43 @@ program
         }
       }
     } catch (e: any) { bad(`mcp_config.json: ${e?.message ?? e}`); }
+    // Parser engine (native Rust kernel vs web-tree-sitter WASM)
+    try {
+      const { getKernel } = await import('../extraction/kernel/loader');
+      const kernel = getKernel();
+      ok(kernel ? 'parser engine: native codegraph-kernel' : 'parser engine: web-tree-sitter (WASM fallback)');
+    } catch (e: any) {
+      ok(`parser engine: web-tree-sitter WASM (${e?.message ?? e})`);
+    }
+    // Live file watcher policy for current directory
+    try {
+      const { watchDisabledReason } = await import('../sync/watch-policy');
+      const disabled = watchDisabledReason(process.cwd());
+      ok(disabled ? `file watcher: disabled (${disabled})` : 'file watcher: enabled (native fs.watch)');
+    } catch (e: any) {
+      bad(`file watcher policy: ${e?.message ?? e}`);
+    }
+    // Local repo graph DB freshness (when invoked inside an indexed repo)
+    try {
+      const localRoot = findNearestCodeGraphRoot(process.cwd());
+      if (localRoot && isInitialized(localRoot)) {
+        const { DatabaseSync } = require('node:sqlite');
+        const dbFile = path.join(getCodeGraphDir(localRoot), 'spannercg.db');
+        const db = new DatabaseSync(dbFile, { readOnly: true });
+        try {
+          const files = (db.prepare('SELECT COUNT(*) AS n, MAX(indexed_at) AS last FROM files').get() as any) ?? {};
+          const nodes = (db.prepare('SELECT COUNT(*) AS n FROM nodes').get() as any)?.n ?? 0;
+          const edges = (db.prepare('SELECT COUNT(*) AS n FROM edges').get() as any)?.n ?? 0;
+          const scipCovered = (db.prepare("SELECT COUNT(*) AS n FROM files WHERE scip_doc_hash IS NOT NULL AND scip_doc_hash != ''").get() as any)?.n ?? 0;
+          const lastStr = files.last ? new Date(Number(files.last)).toISOString() : 'never';
+          ok(`local index (${localRoot}): ${files.n ?? 0} files, ${nodes} nodes, ${edges} edges, last indexed ${lastStr}, SCIP-covered ${scipCovered}`);
+        } finally {
+          db.close();
+        }
+      }
+    } catch (e: any) {
+      bad(`local index check: ${e?.message ?? e}`);
+    }
     let fails = 0;
     for (const [good, msg] of results) {
       if (good) console.log(`  \u2714 ${msg}`);

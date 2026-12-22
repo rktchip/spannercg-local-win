@@ -1,5 +1,13 @@
 #!/bin/sh
+# >>> spannercg sync hook >>>
 # Only run on branch checkouts ($3 = 1), skip single-file checkouts ($3 = 0)
 if [ "${3:-1}" = "1" ]; then
-  spannercg sync
+  if command -v spannercg >/dev/null 2>&1; then
+    ( spannercg sync >/dev/null 2>&1 & ) >/dev/null 2>&1
+  elif [ -n "$APPDATA" ] && [ -x "$APPDATA/npm/spannercg" ]; then
+    ( "$APPDATA/npm/spannercg" sync >/dev/null 2>&1 & ) >/dev/null 2>&1
+  elif [ -x "$HOME/AppData/Roaming/npm/spannercg" ]; then
+    ( "$HOME/AppData/Roaming/npm/spannercg" sync >/dev/null 2>&1 & ) >/dev/null 2>&1
+  fi
 fi
+# <<< spannercg sync hook <<<

@@ -513,12 +513,16 @@ export class QueryBuilder {
    * SELECT that insertEdges() pays is skipped here.
    */
   storeFileBundle(bundle: {
+    replaceFilePath?: string;
     nodes: Node[];
     edges: Edge[];
     refs: UnresolvedReference[];
     file: FileRecord;
   }): void {
     this.db.transaction(() => {
+      if (bundle.replaceFilePath) {
+        this.deleteFile(bundle.replaceFilePath);
+      }
       this.insertNodes(bundle.nodes);
       if (bundle.edges.length > 0) {
         const rows: unknown[][] = [];

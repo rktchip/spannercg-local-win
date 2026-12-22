@@ -2450,11 +2450,6 @@ export class ExtractionOrchestrator {
       ? this.queries.getCrossFileIncomingEdgesWithTarget(filePath)
       : [];
 
-    // Delete existing data for this file
-    if (existingFile) {
-      this.queries.deleteFile(filePath);
-    }
-
     // Filter out nodes with missing required fields before insertion.
     // This prevents FK violations when edges reference nodes that would
     // be silently skipped by insertNode() (see issue #42).
@@ -2471,10 +2466,12 @@ export class ExtractionOrchestrator {
         language: ref.language ?? language,
       }));
 
-    // Fast path for the common case (everything fits one chunk): the whole
-    // file — nodes, edges, refs, file record — lands in ONE transaction with
-    // no event-loop yields in between. Giant generated files keep the chunked
-    // + yielding path below so the #850 watchdog heartbeat stays serviced.
+    // Fast path for the common case (everything fits one chunk): delete old
+    // rows + insert new nodes, edges, refs, file record ALL inside ONE
+    // transaction with no event-loop yields in between. If a write throws
+    // mid-bundle, SQLite rolls back and preserves the previously indexed graph
+    // for this file (crash-safe partial-sync guard). Giant generated files keep
+    // the chunked + yielding path below so the #850 watchdog heartbeat stays serviced.
     const fitsOneChunk =
       validNodes.length <= STORE_CHUNK &&
       validEdges.length <= STORE_CHUNK &&
@@ -2483,6 +2480,7 @@ export class ExtractionOrchestrator {
       // Snapshot/re-resolution of cross-file incoming edges (below) still runs
       // for the sync path; on a fresh bulk index crossFileIncomingEdges is [].
       this.queries.storeFileBundle({
+        replaceFilePath: existingFile ? filePath : undefined,
         nodes: validNodes,
         edges: validEdges,
         refs: validRefs,
@@ -2501,6 +2499,11 @@ export class ExtractionOrchestrator {
         this.reattachCrossFileEdges(crossFileIncomingEdges, validNodes);
       }
       return;
+    }
+
+    // Delete existing data for this file (chunked path for giant files)
+    if (existingFile) {
+      this.queries.deleteFile(filePath);
     }
 
     // Insert nodes (chunked — see STORE_CHUNK above)
