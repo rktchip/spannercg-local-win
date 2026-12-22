@@ -85,18 +85,20 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
 ## Solo-Dev Graph Workflows
 
 - `spannercg map [path]` — cluster the SQLite graph into subsystem communities,
-  rank high-degree hub ("god") symbols, detect circular file dependencies, and
-  summarize 4-tier edge confidence (`scip` / `tree-sitter` / `ambiguous` /
-  `heuristic`). Supports `--md [file]` (write a portable `ARCHITECTURE.md`
-  brief), `--mermaid` (`flowchart LR`), and `--json`.
+  rank high-degree code hub ("god") symbols (with Markdown docs counted
+  separately), detect circular file dependencies, and summarize 4-tier edge
+  confidence (`scip` / `tree-sitter` / `ambiguous` / `heuristic`). Supports
+  `--repo <name>`, `--md [file]` (write a portable `ARCHITECTURE.md` brief),
+  `--mermaid` (`flowchart LR`), and `--json`.
 - `spannercg audit [path]` — find unreferenced symbols, circular file
   dependencies, failed unresolved references, and ambiguous edges (supports
-  `--exported-only`, `--include-tests`, `--limit <n>`, `--json`).
+  `--repo <name>`, `--internal-only`, `--exported-only`, `--include-tests`,
+  `--limit <n>`, `--json`).
 - `spannercg affected --uncommitted` (or `--staged` / `--base <ref>`) — turn
   current git changes directly into impacted test files.
-- **Docs-to-code indexing (opt-in):** pass `--docs` to `index`/`sync` or set
-  `"indexDocs": true` in `spannercg.json` to index `.md`/`.mdx` headings and
-  link backticked symbol/file references to code nodes.
+- **Docs-to-code indexing (opt-in):** pass `--docs` to `index`/`sync` to
+  persist `"indexDocs": true` in `spannercg.json` and link `.md`/`.mdx` headings
+  and backticked symbols to code nodes (disable with `--no-docs`).
 - **Native Rust kernel on Windows (optional):** `npm run build:kernel:win`
   builds and stages `codegraph-kernel.node` (falls back to `web-tree-sitter`
   WASM automatically if absent).

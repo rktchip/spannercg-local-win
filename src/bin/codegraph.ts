@@ -1600,11 +1600,36 @@ program
   .option('--store-source', 'Store verbatim source code in Spanner to enable remote repo context for agents')
   .option('--no-store-source', 'Do not store verbatim source code in Spanner (symbol-only remote mode)')
   .option('--no-local-state', 'Do not create or persist a local .spannercg/ directory in the repository; index using a disposable scratch workspace in $TMPDIR (os.tmpdir(), deleted on exit) and publish to Spanner. Requires a Spanner backend; automatically enabled for env-pinned CI writers (SPANNERCG_SPANNER_*) with no local .spannercg/. Requires no prior init.')
-  .option('--docs', 'Also index Markdown documentation files (.md/.mdx) and link mentioned symbols to code')
+  .option('--docs', 'Index Markdown docs (.md/.mdx) and link mentioned symbols to code (persists "indexDocs": true in spannercg.json)')
+  .option('--no-docs', 'Disable Markdown doc indexing for this repository (removes "indexDocs" from spannercg.json)')
   .addOption(new Option('--ephemeral', 'Deprecated alias for --no-local-state').hideHelp())
-  .action(async (pathArg: string | undefined, options: { force?: boolean; quiet?: boolean; verbose?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean; docs?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { force?: boolean; quiet?: boolean; verbose?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean; docs?: boolean }, cmd: Command) => {
     const projectPath = resolveProjectPath(pathArg);
-    if (options.docs) process.env.SPANNERCG_INDEX_DOCS = '1';
+    if (cmd.getOptionValueSource('docs') === 'cli') {
+      if (options.docs === true) {
+        process.env.SPANNERCG_INDEX_DOCS = '1';
+        if (!(await resolveNoLocalState(projectPath, options))) {
+          try {
+            const { setIndexDocs } = await import('../project-config');
+            setIndexDocs(projectPath, true);
+            if (!options.quiet) info('Saved "indexDocs": true in spannercg.json (disable anytime with --no-docs).');
+          } catch (err) {
+            warn(`Could not persist indexDocs in spannercg.json: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      } else if (options.docs === false) {
+        delete process.env.SPANNERCG_INDEX_DOCS;
+        if (!(await resolveNoLocalState(projectPath, options))) {
+          try {
+            const { setIndexDocs } = await import('../project-config');
+            setIndexDocs(projectPath, false);
+            if (!options.quiet) info('Removed "indexDocs" from spannercg.json.');
+          } catch (err) {
+            warn(`Could not update spannercg.json: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+    }
     const noLocalState = await resolveNoLocalState(projectPath, options);
     const scipIndexPath = options.scip?.length ? options.scip.map((p) => path.resolve(p)) : undefined;
     if (scipIndexPath) {
@@ -1768,12 +1793,37 @@ program
   .option('--no-scip-guard', 'Acknowledge publishing WITHOUT a SCIP artifact over remote codebase knowledge that has compiler-verified coverage (downgrades verified results to best-effort matching)')
   .option('--store-source', 'Store verbatim source code in Spanner to enable remote repo context for agents')
   .option('--no-store-source', 'Do not store verbatim source code in Spanner (symbol-only remote mode)')
-  .option('--docs', 'Also index Markdown documentation files (.md/.mdx) and link mentioned symbols to code')
+  .option('--docs', 'Index Markdown docs (.md/.mdx) and link mentioned symbols to code (persists "indexDocs": true in spannercg.json)')
+  .option('--no-docs', 'Disable Markdown doc indexing for this repository (removes "indexDocs" from spannercg.json)')
   .option('-v, --verbose', 'Show per-stage engineering timings ([push-timing] lines)')
-  .action(async (pathArg: string | undefined, options: { quiet?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean; docs?: boolean; verbose?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { quiet?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean; docs?: boolean; verbose?: boolean }, cmd: Command) => {
     const projectPath = resolveProjectPath(pathArg);
     if (options.verbose) process.env.SPANNERCG_VERBOSE = '1';
-    if (options.docs) process.env.SPANNERCG_INDEX_DOCS = '1';
+    if (cmd.getOptionValueSource('docs') === 'cli') {
+      if (options.docs === true) {
+        process.env.SPANNERCG_INDEX_DOCS = '1';
+        if (!(await resolveNoLocalState(projectPath, options))) {
+          try {
+            const { setIndexDocs } = await import('../project-config');
+            setIndexDocs(projectPath, true);
+            if (!options.quiet) info('Saved "indexDocs": true in spannercg.json (disable anytime with --no-docs).');
+          } catch (err) {
+            warn(`Could not persist indexDocs in spannercg.json: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      } else if (options.docs === false) {
+        delete process.env.SPANNERCG_INDEX_DOCS;
+        if (!(await resolveNoLocalState(projectPath, options))) {
+          try {
+            const { setIndexDocs } = await import('../project-config');
+            setIndexDocs(projectPath, false);
+            if (!options.quiet) info('Removed "indexDocs" from spannercg.json.');
+          } catch (err) {
+            warn(`Could not update spannercg.json: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+    }
     if (options.storeSource !== undefined) {
       process.env.SPANNERCG_STORE_SOURCE = options.storeSource ? '1' : '0';
     }
@@ -3694,7 +3744,18 @@ program
         .filter(Boolean);
 
       if (changedFiles.length === 0) {
-        if (!options.quiet) info('No files provided. Use file arguments or --stdin.');
+        if (!options.quiet) {
+          if (options.uncommitted || options.staged || options.base) {
+            const modeLabel = options.base
+              ? `changes vs ${options.base}`
+              : options.staged
+                ? 'staged changes'
+                : 'uncommitted changes';
+            info(`No ${modeLabel} found.`);
+          } else {
+            info('No files provided. Use file arguments, --stdin, --uncommitted, --staged, or --base <ref>.');
+          }
+        }
         process.exit(0);
       }
 
@@ -3704,10 +3765,10 @@ program
       const defaultTestPatterns = [
         /\.spec\./,
         /\.test\./,
-        /\/__tests__\//,
-        /\/tests?\//,
-        /\/e2e\//,
-        /\/spec\//,
+        /(?:^|\/)__tests__\//,
+        /(?:^|\/)tests?\//,
+        /(?:^|\/)e2e\//,
+        /(?:^|\/)spec\//,
       ];
 
       // Custom filter pattern
@@ -4297,24 +4358,75 @@ program
     }
   });
 
+async function resolveLocalSqliteRepoDb(repoQuery: string): Promise<{ dbFile: string; label: string }> {
+  const { resolveRegistryCoords } = await import('../db/attach-resolver');
+  const coords = resolveRegistryCoords();
+  if (!coords || coords.backend !== 'sqlite') {
+    throw new Error('`--repo` on map/audit requires the local sqlite backend (`spannercg setup --backend sqlite`).');
+  }
+  const { LocalRegistryStore, defaultSqliteDbDir, fromStoredGraphPath } = await import('../registry/local-registry');
+  const store = LocalRegistryStore.open(coords.dbDir ?? defaultSqliteDbDir());
+  try {
+    const repos = await store.listRepos();
+    const q = repoQuery.trim().toLowerCase();
+    const exact = repos.filter((r) => r.repo_id.toLowerCase() === q);
+    const tail = exact.length ? exact : repos.filter((r) => r.repo_id.toLowerCase().split('/').pop() === q);
+    const sub = tail.length ? tail : repos.filter((r) => r.repo_id.toLowerCase().includes(q));
+    if (sub.length === 0) {
+      const available = repos.map((r) => r.repo_id).join(', ') || '(none)';
+      throw new Error(`No repo named "${repoQuery}" in local registry. Registered repos: ${available}`);
+    }
+    if (sub.length > 1) {
+      throw new Error(`"${repoQuery}" matches multiple repos: ${sub.map((r) => r.repo_id).join(', ')}`);
+    }
+    const hit = sub[0]!;
+    if (!hit.graph_database) {
+      throw new Error(`Repo "${hit.repo_id}" has no local graph database path recorded.`);
+    }
+    const dbFile = fromStoredGraphPath(hit.graph_database);
+    if (!fs.existsSync(dbFile)) {
+      throw new Error(`Local graph database for "${hit.repo_id}" not found at ${dbFile}. Run \`spannercg index\` in that repo.`);
+    }
+    return { dbFile, label: hit.repo_id };
+  } finally {
+    store.close();
+  }
+}
+
 program
   .command('map [path]')
   .description('Generate an architecture map: auto-detected communities, hub symbols, circular deps, and confidence summary')
+  .option('--repo <name>', 'Map a repo registered in the local SQLite registry (no cd needed)')
   .option('--md [file]', 'Output as Markdown (optionally write directly to <file>)')
   .option('--mermaid', 'Output subsystem coupling as a Mermaid flowchart')
   .option('--max-hubs <n>', 'Maximum hub symbols to show (default 15)', (v: string) => parseInt(v, 10))
   .option('--max-communities <n>', 'Maximum communities to show (default 12)', (v: string) => parseInt(v, 10))
   .option('-j, --json', 'Output as JSON')
-  .action(async (pathArg: string | undefined, options: { md?: string | boolean; mermaid?: boolean; maxHubs?: number; maxCommunities?: number; json?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { repo?: string; md?: string | boolean; mermaid?: boolean; maxHubs?: number; maxCommunities?: number; json?: boolean }) => {
     const projectPath = resolveProjectPath(pathArg);
-    if (!isInitialized(projectPath)) {
-      error(`SpannerCG not initialized in ${projectPath} — run \`spannercg index\` first.`);
-      process.exitCode = 1;
-      return;
+    let dbFile: string;
+    let label: string;
+    if (options.repo) {
+      try {
+        const resolved = await resolveLocalSqliteRepoDb(options.repo);
+        dbFile = resolved.dbFile;
+        label = resolved.label;
+      } catch (err) {
+        error(err instanceof Error ? err.message : String(err));
+        process.exitCode = 1;
+        return;
+      }
+    } else {
+      if (!isInitialized(projectPath)) {
+        error(`SpannerCG not initialized in ${projectPath} — run \`spannercg index\` first.`);
+        process.exitCode = 1;
+        return;
+      }
+      dbFile = path.join(getCodeGraphDir(projectPath), 'spannercg.db');
+      label = path.basename(projectPath);
     }
     const { createDatabase } = await import('../db/sqlite-adapter');
     const { computeCodebaseMap, renderMapText, renderMapMarkdown, renderMapMermaid } = await import('../graph/solo-analysis');
-    const dbFile = path.join(getCodeGraphDir(projectPath), 'spannercg.db');
     const { db } = createDatabase(dbFile, { readOnly: true });
     try {
       db.pragma('busy_timeout = 5000');
@@ -4327,7 +4439,7 @@ program
       } else if (options.mermaid) {
         console.log(renderMapMermaid(map));
       } else if (options.md !== undefined) {
-        const md = renderMapMarkdown(map, path.basename(projectPath));
+        const md = renderMapMarkdown(map, label);
         if (typeof options.md === 'string' && options.md.trim().length > 0) {
           const outPath = path.resolve(options.md);
           fs.writeFileSync(outPath, md, 'utf8');
@@ -4346,26 +4458,41 @@ program
 program
   .command('audit [path]')
   .description('Audit local graph hygiene: unreferenced symbols, circular deps, failed refs, and ambiguous edges')
+  .option('--repo <name>', 'Audit a repo registered in the local SQLite registry (no cd needed)')
   .option('--include-tests', 'Include test files in unreferenced-symbol detection')
   .option('--exported-only', 'Only report unreferenced exported symbols')
+  .option('--internal-only', 'Only report unreferenced non-exported (internal) symbols — lowest false-positive rate')
   .option('-l, --limit <n>', 'Maximum unreferenced symbols to list (default 25)', (v: string) => parseInt(v, 10))
   .option('-j, --json', 'Output as JSON')
-  .action(async (pathArg: string | undefined, options: { includeTests?: boolean; exportedOnly?: boolean; limit?: number; json?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { repo?: string; includeTests?: boolean; exportedOnly?: boolean; internalOnly?: boolean; limit?: number; json?: boolean }) => {
     const projectPath = resolveProjectPath(pathArg);
-    if (!isInitialized(projectPath)) {
-      error(`SpannerCG not initialized in ${projectPath} — run \`spannercg index\` first.`);
-      process.exitCode = 1;
-      return;
+    let dbFile: string;
+    if (options.repo) {
+      try {
+        const resolved = await resolveLocalSqliteRepoDb(options.repo);
+        dbFile = resolved.dbFile;
+      } catch (err) {
+        error(err instanceof Error ? err.message : String(err));
+        process.exitCode = 1;
+        return;
+      }
+    } else {
+      if (!isInitialized(projectPath)) {
+        error(`SpannerCG not initialized in ${projectPath} — run \`spannercg index\` first.`);
+        process.exitCode = 1;
+        return;
+      }
+      dbFile = path.join(getCodeGraphDir(projectPath), 'spannercg.db');
     }
     const { createDatabase } = await import('../db/sqlite-adapter');
     const { computeRepoAudit, renderAuditText } = await import('../graph/solo-analysis');
-    const dbFile = path.join(getCodeGraphDir(projectPath), 'spannercg.db');
     const { db } = createDatabase(dbFile, { readOnly: true });
     try {
       db.pragma('busy_timeout = 5000');
       const audit = computeRepoAudit(db, {
         includeTests: Boolean(options.includeTests),
         exportedOnly: Boolean(options.exportedOnly),
+        internalOnly: Boolean(options.internalOnly),
         limit: Number.isFinite(options.limit) && (options.limit ?? 0) > 0 ? options.limit : 25,
       });
       if (options.json) {

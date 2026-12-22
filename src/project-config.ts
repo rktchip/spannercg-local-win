@@ -372,6 +372,40 @@ export function clearProjectConfigCache(): void {
 }
 
 /**
+ * Persist or remove `"indexDocs": true` in a project's `spannercg.json`,
+ * preserving every other key. Throws if an existing config file is invalid JSON
+ * so comments/corrupt files are never overwritten blindly.
+ */
+export function setIndexDocs(rootDir: string, enabled: boolean): void {
+  if (!enabled) {
+    removeConfigKeys(rootDir, ['indexDocs']);
+    return;
+  }
+  const file = path.join(rootDir, PROJECT_CONFIG_FILENAME);
+  let config: Record<string, unknown> = {};
+  let raw: string | null = null;
+  try {
+    raw = fs.readFileSync(file, 'utf-8');
+  } catch {
+    raw = null;
+  }
+  if (raw !== null) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error(`${PROJECT_CONFIG_FILENAME} is not valid JSON — fix it by hand, then re-run.`);
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      config = parsed as Record<string, unknown>;
+    }
+  }
+  config.indexDocs = true;
+  fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', 'utf-8');
+  clearProjectConfigCache();
+}
+
+/**
  * Add gitignore-style patterns to a project's `spannercg.json` `includeIgnored`
  * list, creating the file if absent and preserving every other key. Used by the
  * CLI to opt a "super-repo of gitignored child repos" (#1156) into the index on

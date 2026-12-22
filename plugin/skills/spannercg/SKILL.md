@@ -31,3 +31,10 @@ If the current repository has neither `spannercg.json` nor `.spannercg/` and the
 - **Check staleness warnings** — if a response flags specific files as modified or drifted since the last sync, read only those flagged files directly; trust everything else in the response.
 - **If the machine is not connected yet** — hand off to the `spannercg-setup` skill to guide the user through one-time setup.
 - **Never index on the user's behalf** — if a project is not indexed, fall back to built-in tools and only mention `spannercg index` if the user asks.
+
+## Local solo-dev CLI companions
+
+When the user asks for macro-level architecture, hygiene, or pre-commit test targeting on a local SQLite repo:
+- `spannercg map --md` — communities, hub ("god") symbols, circular dependencies, and Mermaid coupling diagram.
+- `spannercg audit --internal-only` — unreferenced internal helpers, circular deps, failed refs, and ambiguous edges.
+- `spannercg affected --uncommitted` — impacted test files for current git changes.

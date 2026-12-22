@@ -462,13 +462,15 @@ export function matchByExactName(
     return null;
   }
 
-  // If only one match, use it — but penalize cross-language matches
+  // If only one match, use it — penalize cross-language matches, EXCEPT
+  // documentation references (`markdown` → code) which are intentionally cross-language.
   if (candidates.length === 1) {
     const isCrossLanguage = candidates[0]!.language !== ref.language;
+    const isDocToCode = ref.language === 'markdown' && candidates[0]!.language !== 'markdown';
     return {
       original: ref,
       targetNodeId: candidates[0]!.id,
-      confidence: isCrossLanguage ? 0.5 : 0.9,
+      confidence: isDocToCode ? 0.85 : isCrossLanguage ? 0.5 : 0.9,
       resolvedBy: 'exact-match',
     };
   }

@@ -145,7 +145,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21l rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21m rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -528,8 +528,12 @@ $wtSummary = if ($wtState -eq "on") { "on (live watch + untracked)" } else { "of
 $hookStatus = "skipped (no -RepoPath)"
 if ($RepoPath -ne "") {
   # Delegate to `spannercg hooks` so marker blocks preserve user hooks and honor core.hooksPath.
-  spannercg hooks "$RepoPath" | Out-Null
-  $hookStatus = "3 hooks -> $RepoPath"
+  & cmd /c "spannercg hooks `"$RepoPath`" >nul 2>&1"
+  if ($LASTEXITCODE -eq 0) {
+    $hookStatus = "3 hooks -> $RepoPath"
+  } else {
+    $hookStatus = "skipped ($RepoPath is not a git repo)"
+  }
 }
 Show-Step 8 "config (sqlite) + hooks" "$cfgStatus; working-tree: $wtState; hooks: $hookStatus" 36
 
@@ -585,10 +589,12 @@ if ($selected -contains "antigravity") {
   $nextMain += ("sign in once:  " + (C 33 "agy") + (C 90 "   (or the Antigravity desktop app)"))
 }
 $nextMain += "restart the agent(s) you configured so they reload MCP config"
-$nextMain += ("in each project repo:  " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index --store-source"))
+$nextMain += ("in each project repo:  " + (C 33 "spannercg census") + (C 90 "  then  ") + (C 33 "spannercg index") + (C 90 "  (add --docs to link .md docs)"))
 $nextMain += "to remove an agent later: re-run this installer and uncheck its box"
 $n = 1
 foreach ($nl in $nextMain) { Write-Host ("  {0}. {1}" -f $n, $nl); $n++ }
+Write-Host ""
+Write-Host ("  " + (C 36 "solo-dev commands:") + (C 90 "  spannercg doctor | working-tree on/off | map --md | audit --internal-only | affected --uncommitted"))
 Write-Host ""
 Write-Host ("  " + (C 36 "optional - git hooks:") + (C 90 " auto-refresh the graph on checkout / commit / push"))
 Write-Host ("  " + (C 33 "spannercg hooks") + (C 90 "  inside a repo   (or:  spannercg hooks C:\path\to\repo)"))

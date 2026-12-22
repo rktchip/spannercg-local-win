@@ -13,7 +13,7 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 import CodeGraph from '../src/index';
 import { isSourceFile } from '../src/extraction/grammars';
-import { clearProjectConfigCache } from '../src/project-config';
+import { clearProjectConfigCache, setIndexDocs } from '../src/project-config';
 import {
   classifyEdgeConfidence,
   computeCodebaseMap,
@@ -80,13 +80,21 @@ describe('Solo-Dev Graph Features', () => {
         expect(docNodes.some((n) => n.name.includes('not a heading'))).toBe(false);
 
         const docLinks = db.prepare(`
-          SELECT s.file_path AS src_file, t.file_path AS tgt_file, t.name AS tgt_name, e.kind
+          SELECT s.file_path AS src_file, t.file_path AS tgt_file, t.name AS tgt_name, e.kind, e.provenance, e.metadata
           FROM edges e
           JOIN nodes s ON s.id = e.source
           JOIN nodes t ON t.id = e.target
           WHERE s.file_path = 'docs/design.md' AND t.file_path = 'src/auth.ts'
-        `).all() as Array<{ src_file: string; tgt_file: string; tgt_name: string; kind: string }>;
-        expect(docLinks.some((l) => l.tgt_name === 'verifyToken' && l.kind === 'references')).toBe(true);
+        `).all() as Array<{ src_file: string; tgt_file: string; tgt_name: string; kind: string; provenance: string | null; metadata: string | null }>;
+        const verifyLink = docLinks.find((l) => l.tgt_name === 'verifyToken' && l.kind === 'references');
+        expect(verifyLink).toBeDefined();
+        const verifyMeta = verifyLink?.metadata ? JSON.parse(verifyLink.metadata) as Record<string, unknown> : null;
+        expect(classifyEdgeConfidence({ provenance: verifyLink?.provenance, metadata: verifyMeta })).toBe('tree-sitter');
+
+        // Map counts docFiles separately and keeps markdown headings out of code hubs.
+        const docMap = computeCodebaseMap(db);
+        expect(docMap.totals.docFiles).toBe(1);
+        expect(docMap.hubs.some((h) => h.filePath === 'docs/design.md')).toBe(false);
       } finally {
         cg.close();
       }
@@ -95,6 +103,26 @@ describe('Solo-Dev Graph Features', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it('persists and removes indexDocs cleanly in spannercg.json without losing other keys', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spannercg-indexdocs-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'spannercg.json'), JSON.stringify({ repoId: 'demo', exclude: ['dist/**'] }, null, 2), 'utf8');
+      setIndexDocs(tmp, true);
+      const afterOn = JSON.parse(fs.readFileSync(path.join(tmp, 'spannercg.json'), 'utf8')) as Record<string, unknown>;
+      expect(afterOn.repoId).toBe('demo');
+      expect(afterOn.exclude).toEqual(['dist/**']);
+      expect(afterOn.indexDocs).toBe(true);
+
+      setIndexDocs(tmp, false);
+      const afterOff = JSON.parse(fs.readFileSync(path.join(tmp, 'spannercg.json'), 'utf8')) as Record<string, unknown>;
+      expect(afterOff.repoId).toBe('demo');
+      expect(afterOff.indexDocs).toBeUndefined();
+    } finally {
+      clearProjectConfigCache();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 
   it('computes codebase map (communities, hubs, cycles) and audit (dead symbols, failed refs, ambiguous edges)', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spannercg-solo-'));
@@ -106,7 +134,7 @@ describe('Solo-Dev Graph Features', () => {
 
       fs.writeFileSync(
         path.join(tmp, 'src', 'auth', 'core.ts'),
-        'export function sharedHub(): number { return 1; }\nexport function orphanHelper(): number { return 99; }\n',
+        'export function sharedHub(): number { return 1; }\nexport function orphanHelper(): number { return 99; }\nfunction privateDeadFn(): number { return -1; }\n',
         'utf8'
       );
       fs.writeFileSync(
@@ -158,12 +186,17 @@ describe('Solo-Dev Graph Features', () => {
 
         const audit = computeRepoAudit(db);
         expect(audit.deadSymbols.some((s) => s.name === 'orphanHelper')).toBe(true);
+        expect(audit.deadSymbols.some((s) => s.name === 'privateDeadFn')).toBe(true);
         expect(audit.deadSymbols.some((s) => s.name === 'sharedHub')).toBe(false);
         expect(audit.deadSymbols.some((s) => s.name === 'testOnlyHelper')).toBe(false);
         expect(audit.cycles.length).toBeGreaterThanOrEqual(1);
         expect(audit.failedRefs.total).toBe(1);
         expect(audit.ambiguousEdges.total).toBe(1);
         expect(renderAuditText(audit)).toContain('orphanHelper');
+
+        const internalAudit = computeRepoAudit(db, { internalOnly: true });
+        expect(internalAudit.deadSymbols.some((s) => s.name === 'privateDeadFn')).toBe(true);
+        expect(internalAudit.deadSymbols.some((s) => s.name === 'orphanHelper')).toBe(false);
       } finally {
         cg.close();
       }
@@ -202,6 +235,15 @@ describe('Solo-Dev Graph Features', () => {
       expect(fromBase).toContain('src/untracked.ts');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('throws a friendly error when collectGitChangedFiles runs outside a git repository', () => {
+    const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), 'spannercg-nongit-'));
+    try {
+      expect(() => collectGitChangedFiles(nonGit, { uncommitted: true })).toThrow(/git status failed/i);
+    } finally {
+      fs.rmSync(nonGit, { recursive: true, force: true });
     }
   });
 

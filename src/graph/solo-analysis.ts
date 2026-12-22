@@ -109,6 +109,7 @@ export interface CommunityEdge {
 export interface CodebaseMap {
   totals: {
     files: number;
+    docFiles: number;
     symbols: number;
     crossFileEdges: number;
     communities: number;
@@ -369,17 +370,20 @@ export function computeCodebaseMap(
   const maxCycles = opts.maxCycles ?? 15;
 
   const { files, directed, undirected, edgeWeights, totalCrossFileEdges } = loadFileGraph(db);
+  const docFiles = ((db.prepare(
+    "SELECT COUNT(*) AS n FROM files WHERE language = 'markdown'"
+  ).get() as { n?: number } | undefined)?.n) ?? 0;
   const symbolTotal = ((db.prepare(
-    "SELECT COUNT(*) AS n FROM nodes WHERE kind NOT IN ('file', 'import', 'export', 'parameter')"
+    "SELECT COUNT(*) AS n FROM nodes WHERE language != 'markdown' AND kind NOT IN ('file', 'import', 'export', 'parameter')"
   ).get() as { n?: number } | undefined)?.n) ?? 0;
 
   const fileSymbolCounts = new Map<string, number>();
   const symCountRows = db.prepare(
-    "SELECT file_path, COUNT(*) AS n FROM nodes WHERE kind NOT IN ('file', 'import', 'export', 'parameter') GROUP BY file_path"
+    "SELECT file_path, COUNT(*) AS n FROM nodes WHERE language != 'markdown' AND kind NOT IN ('file', 'import', 'export', 'parameter') GROUP BY file_path"
   ).all() as Array<{ file_path: string; n: number }>;
   for (const r of symCountRows) fileSymbolCounts.set(r.file_path, Number(r.n));
 
-  // Symbol degree ranking (fan-in + fan-out across non-contains edges).
+  // Symbol degree ranking (fan-in + fan-out across non-contains edges), code symbols only.
   const hubRows = db.prepare(`
     SELECT
       n.id,
@@ -396,7 +400,8 @@ export function computeCodebaseMap(
     LEFT JOIN (
       SELECT source AS id, COUNT(*) AS cnt FROM edges WHERE kind != 'contains' GROUP BY source
     ) fo ON fo.id = n.id
-    WHERE n.kind NOT IN ('file', 'import', 'export', 'parameter')
+    WHERE n.language != 'markdown'
+      AND n.kind NOT IN ('file', 'import', 'export', 'parameter')
       AND (COALESCE(fi.cnt, 0) + COALESCE(fo.cnt, 0)) > 0
     ORDER BY (COALESCE(fi.cnt, 0) + COALESCE(fo.cnt, 0)) DESC, n.file_path ASC, n.start_line ASC
   `).all() as Array<{
@@ -511,6 +516,7 @@ export function computeCodebaseMap(
   return {
     totals: {
       files: files.length,
+      docFiles: Number(docFiles),
       symbols: Number(symbolTotal),
       crossFileEdges: totalCrossFileEdges,
       communities: allCommunities.length,
@@ -530,24 +536,32 @@ export function computeCodebaseMap(
  */
 export function computeRepoAudit(
   db: SqliteDatabase,
-  opts: { includeTests?: boolean; exportedOnly?: boolean; limit?: number } = {}
+  opts: { includeTests?: boolean; exportedOnly?: boolean; internalOnly?: boolean; limit?: number } = {}
 ): RepoAudit {
   const includeTests = opts.includeTests === true;
   const exportedOnly = opts.exportedOnly === true;
+  const internalOnly = opts.internalOnly === true;
   const limit = opts.limit ?? 25;
 
   const { files, directed } = loadFileGraph(db);
   const cycles = findDirectedCycles(files, directed);
   const provenance = collectProvenanceSummary(db);
 
+  const exportFilter = exportedOnly
+    ? 'AND n.is_exported = 1'
+    : internalOnly
+      ? 'AND n.is_exported = 0'
+      : '';
+
   const deadRows = db.prepare(`
     SELECT n.id, n.name, n.kind, n.file_path, n.start_line, n.is_exported
     FROM nodes n
-    WHERE n.kind IN ('function', 'method', 'class', 'struct', 'interface', 'type_alias')
+    WHERE n.language != 'markdown'
+      AND n.kind IN ('function', 'method', 'class', 'struct', 'interface', 'type_alias')
       AND NOT EXISTS (
         SELECT 1 FROM edges e WHERE e.target = n.id AND e.kind != 'contains'
       )
-      ${exportedOnly ? 'AND n.is_exported = 1' : ''}
+      ${exportFilter}
     ORDER BY n.file_path ASC, n.start_line ASC
   `).all() as Array<{
     id: string;
@@ -629,8 +643,9 @@ export function renderMapText(map: CodebaseMap): string {
   const lines: string[] = [];
   lines.push('');
   lines.push('SpannerCG Codebase Map');
+  const docSuffix = map.totals.docFiles > 0 ? ` (${map.totals.docFiles} doc)` : '';
   lines.push(
-    `  ${map.totals.files} files | ${map.totals.symbols} symbols | ` +
+    `  ${map.totals.files} files${docSuffix} | ${map.totals.symbols} symbols | ` +
     `${map.totals.crossFileEdges} cross-file edges | ${map.totals.communities} communities | ${map.totals.cycles} cycle(s)`
   );
   lines.push(
@@ -674,8 +689,9 @@ export function renderMapMarkdown(map: CodebaseMap, projectName = 'Repository'):
   const lines: string[] = [];
   lines.push(`# Architecture Map: ${projectName}`);
   lines.push('');
+  const docSuffix = map.totals.docFiles > 0 ? ` (${map.totals.docFiles} doc)` : '';
   lines.push(
-    `- **Files:** ${map.totals.files}  |  **Symbols:** ${map.totals.symbols}  |  ` +
+    `- **Files:** ${map.totals.files}${docSuffix}  |  **Symbols:** ${map.totals.symbols}  |  ` +
     `**Cross-file edges:** ${map.totals.crossFileEdges}  |  **Communities:** ${map.totals.communities}  |  ` +
     `**Cycles:** ${map.totals.cycles}`
   );
@@ -808,16 +824,26 @@ export function collectGitChangedFiles(
     }
   };
 
+  const runGit = (args: string[], context: string): string => {
+    try {
+      return execFileSync('git', args, gitOpts);
+    } catch (err) {
+      const stderr = (err as { stderr?: string | Buffer })?.stderr;
+      const detail = stderr ? String(stderr).trim() : (err instanceof Error ? err.message : String(err));
+      throw new Error(`git ${context} failed in ${projectRoot}: ${detail}`);
+    }
+  };
+
   if (mode.staged) {
-    addNullList(execFileSync('git', ['diff', '--cached', '--name-only', '-z'], gitOpts));
+    addNullList(runGit(['diff', '--cached', '--name-only', '-z'], 'diff --cached'));
   }
 
   if (mode.base) {
-    addNullList(execFileSync('git', ['diff', '--name-only', '-z', `${mode.base}...HEAD`], gitOpts));
+    addNullList(runGit(['diff', '--name-only', '-z', `${mode.base}...HEAD`], `diff ${mode.base}...HEAD`));
   }
 
   if (mode.uncommitted || mode.base) {
-    const status = execFileSync('git', ['status', '--porcelain', '-z'], gitOpts);
+    const status = runGit(['status', '--porcelain', '-z'], 'status');
     const parts = status.split('\0');
     for (let i = 0; i < parts.length; i++) {
       const rec = parts[i];
