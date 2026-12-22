@@ -79,23 +79,64 @@ function Rule([string]$title) {
   }
 }
 
-# Banner - retro 3D wordmark (10 rows x 79 cols - fills an 80-col console):
-# compact 6x9 letters, texture gradient (solid top band, dark-shade bottom
-# band) over the vertical cyan->blue color gradient, per-letter bottom/right
-# extrusion skirt. Art is base64/UTF-8 embedded - colored for VT, plain for
-# redirected output; source stays pure ASCII.
-$artColoredB64 = "IBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3iloggICAgG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3iloggICAgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3iloggICAgG1szODs1OzUxbeKWiBtbMzg7NTs1MW3iloggIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzUxbeKWiBtbMzg7NTs1MW3iloggIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3iloggICAgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3iloggICAgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzBtChtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIICAbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIICAbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiCAbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiCAbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIICAbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTs1MW3ilogbWzM4OzU7NTFt4paIG1szODs1OzUxbeKWiBtbMzg7NTsyM23ilpEbWzBtChtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIICAgICAgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIICAgICAgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTsyM23ilpEgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIICAgICAgIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1swbQobWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAgICAgICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7MjNt4paRICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7MjNt4paRICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7MjNt4paRICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7MjNt4paRICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAgICAgICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7MjNt4paRICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiCAgICAgICAbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMG0KIBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggICAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggICAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzIzbeKWkSAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggICAgICAgG1szODs1OzQ1beKWiBtbMzg7NTs0NW3iloggG1szODs1OzQ1beKWiBtbMzg7NTs0NW3ilogbWzM4OzU7NDVt4paIG1szODs1OzIzbeKWkRtbMG0KICAgG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzM5beKWiBtbMzg7NTszOW3iloggICAgG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWiBtbMzg7NTszOW3iloggG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWiBtbMzg7NTszOW3iloggG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzM5beKWiBtbMzg7NTszOW3iloggICAgG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzM5beKWiBtbMzg7NTszOW3iloggICAgG1szODs1OzM5beKWiBtbMzg7NTszOW3iloggICAgICAgG1szODs1OzM5beKWiBtbMzg7NTszOW3iloggG1szODs1OzM5beKWiBtbMzg7NTszOW3ilogbWzM4OzU7Mzlt4paIG1szODs1OzE3beKWkRtbMG0KICAgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgICAgICAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgICAgICAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgG1szODs1OzM5beKWkyAgICAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgICAgICAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkRtbMG0KG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgICAgICAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgICAgICAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMgICAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkSAgG1szODs1OzM5beKWkxtbMzg7NTszOW3ilpMgIBtbMzg7NTszOW3ilpMbWzM4OzU7Mzlt4paTG1szODs1OzE3beKWkRtbMG0KIBtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMgICAgG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMgICAgICAgG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMgIBtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzE3beKWkSAgG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMgIBtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzE3beKWkSAgG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMgIBtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzE3beKWkSAgG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzE3beKWkSAgG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMgICAbWzM4OzU7MzNt4paTG1szODs1OzE3beKWkSAgIBtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMgICAgIBtbMzg7NTszM23ilpMbWzM4OzU7MzNt4paTG1szODs1OzMzbeKWkxtbMzg7NTszM23ilpMbWzBtCiAbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkRtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRICAgIBtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRICAgICAgIBtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRICAbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkSAgIBtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRICAbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkSAgIBtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRICAbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkSAgIBtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkRtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkSAgIBtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRICAgG1szODs1OzE3beKWkSAgICAbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkRtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRICAgICAbWzM4OzU7MTdt4paRG1szODs1OzE3beKWkRtbMzg7NTsxN23ilpEbWzM4OzU7MTdt4paRG1swbQ=="
-$artPlainB64 = "IOKWiOKWiOKWiOKWiCAgICDilojilojilojilojiloggICAgIOKWiOKWiOKWiOKWiCAgICDilojiloggIOKWiOKWiOKWkSAg4paI4paIICDilojilojilpEgIOKWiOKWiOKWiOKWiOKWiOKWiOKWkSAg4paI4paI4paI4paI4paIICAgICDilojilojilojiloggICAgIOKWiOKWiOKWiOKWiArilojilojilojilojilojilojilpEgIOKWiOKWiCAg4paI4paI4paRICDilojiloggIOKWiOKWiOKWkSAg4paI4paI4paIIOKWiOKWiOKWkSAg4paI4paI4paIIOKWiOKWiOKWkSAg4paI4paI4paI4paI4paI4paI4paRICDilojiloggIOKWiOKWiOKWkSAg4paI4paI4paI4paI4paI4paI4paRICDilojilojilojilojilojilojilpEK4paI4paIICAgICAgIOKWiOKWiCAg4paI4paI4paRICDilojiloggIOKWiOKWiOKWkSAg4paI4paI4paIIOKWiOKWiOKWkSAg4paI4paI4paIIOKWiOKWiOKWkSAg4paI4paIICAgICAgIOKWiOKWiCAg4paI4paI4paRICDilojiloggICAgICAg4paI4paICuKWiOKWiCAgICAgICDilojiloggIOKWiOKWiOKWkSAg4paI4paIICDilojilojilpEgIOKWiOKWiOKWiCDilojilojilpEgIOKWiOKWiOKWiCDilojilojilpEgIOKWiOKWiCAgICAgICDilojiloggIOKWiOKWiOKWkSAg4paI4paIICAgICAgIOKWiOKWiAog4paI4paI4paI4paIICAgIOKWiOKWiOKWiOKWiOKWiOKWiOKWkSAg4paI4paI4paI4paI4paI4paI4paRICDilojilogg4paI4paI4paI4paRICDilojilogg4paI4paI4paI4paRICDilojilojilojilojiloggICAg4paI4paI4paI4paI4paI4paI4paRICDilojiloggICAgICAg4paI4paIIOKWiOKWiOKWiOKWkQogICDilojilojilojilpEgIOKWiOKWiOKWiOKWiOKWiCAgICDilojilojilojilojilojilojilpEgIOKWiOKWiCDilojilojilojilpEgIOKWiOKWiCDilojilojilojilpEgIOKWiOKWiOKWiOKWiOKWiCAgICDilojilojilojilojiloggICAg4paI4paIICAgICAgIOKWiOKWiCDilojilojilojilpEKICAgIOKWk+KWk+KWkSAg4paT4paTICAgICAgIOKWk+KWkyAg4paT4paT4paRICDilpPilpMg4paT4paT4paT4paRICDilpPilpMg4paT4paT4paT4paRICDilpPilpMgICAgICAg4paT4paTIOKWkyAgICAg4paT4paTICAgICAgIOKWk+KWkyAg4paT4paT4paRCuKWk+KWkyAg4paT4paT4paRICDilpPilpMgICAgICAg4paT4paTICDilpPilpPilpEgIOKWk+KWkyAg4paT4paT4paRICDilpPilpMgIOKWk+KWk+KWkSAg4paT4paTICAgICAgIOKWk+KWkyAg4paTICAgIOKWk+KWkyAg4paT4paT4paRICDilpPilpMgIOKWk+KWk+KWkQog4paT4paT4paT4paTICAgIOKWk+KWkyAgICAgICDilpPilpMgIOKWk+KWk+KWkSAg4paT4paTICDilpPilpPilpEgIOKWk+KWkyAg4paT4paT4paRICDilpPilpPilpPilpPilpPilpPilpEgIOKWk+KWkyAgIOKWk+KWkSAgIOKWk+KWk+KWk+KWkyAgICAg4paT4paT4paT4paTCiDilpHilpHilpHilpEgICAg4paR4paRICAgICAgIOKWkeKWkSAg4paR4paRICAg4paR4paRICDilpHilpEgICDilpHilpEgIOKWkeKWkSAgIOKWkeKWkeKWkeKWkeKWkeKWkSAgIOKWkeKWkSAgIOKWkSAgICDilpHilpHilpHilpEgICAgIOKWkeKWkeKWkeKWkQ=="
-$utf8 = [System.Text.Encoding]::UTF8
-$art = if ($script:VT) {
-  $utf8.GetString([Convert]::FromBase64String($artColoredB64))
-} else {
-  $utf8.GetString([Convert]::FromBase64String($artPlainB64))
+# Banner - retro 3D wordmark, generated from the bitmaps below (no blobs to
+# decode): each letter is 9 rows of 0/1. The renderer adds a bottom/right
+# extrusion skirt, a texture band (solid top / shade bottom), and a vertical
+# cyan->blue 256-color gradient. 10 rows x 79 cols - fills an 80-col console.
+$letterArt = @{
+  S = @("011110","111111","110000","110000","011110","000111","000011","110011","011110")
+  P = @("111110","110011","110011","110011","111111","111110","110000","110000","110000")
+  A = @("011110","110011","110011","110011","111111","111111","110011","110011","110011")
+  N = @("110011","111011","111011","111011","110111","110111","110111","110011","110011")
+  E = @("111111","111111","110000","110000","111110","111110","110000","110000","111111")
+  R = @("111110","110011","110011","110011","111111","111110","110100","110010","110001")
+  C = @("011110","111111","110000","110000","110000","110000","110000","110011","011110")
+  G = @("011110","111111","110000","110000","110111","110111","110011","110011","011110")
+}
+$word = "SPANNERCG"
+$LW = 6; $LH = 9; $SP = 3
+$ROWS = $LH + 1                                    # 9 letter rows + 1 skirt row
+$GW = ($word.Length - 1) * ($LW + $SP) + $LW + 1   # 79: +1 right-skirt col
+$BLK = [string][char]0x2588                        # solid block
+$SHD = [string][char]0x2593                        # dark shade
+$LTS = [string][char]0x2591                        # light shade (skirt)
+$grid = @()
+for ($r = 0; $r -lt $ROWS; $r++) { $grid += ,((" " * $GW).ToCharArray()) }
+for ($i = 0; $i -lt $word.Length; $i++) {
+  $base = $i * ($LW + $SP)
+  $letterRows = $letterArt[$word.Substring($i, 1)]
+  for ($r = 0; $r -lt $LH; $r++) {
+    for ($c = 0; $c -lt $LW; $c++) {
+      if ($letterRows[$r][$c] -eq "1") { $grid[$r][$base + $c] = "F" }
+    }
+    if ($letterRows[$r][$LW - 1] -eq "1") { $grid[$r][$base + $LW] = "S" }
+  }
+  for ($c = 0; $c -lt $LW; $c++) {
+    if ($letterRows[$LH - 1][$c] -eq "1") { $grid[$LH][$base + $c] = "S" }
+  }
+}
+function Ban-Lerp([int]$a, [int]$b, [double]$t) { [int][math]::Round($a + ($b - $a) * $t) }
+Write-Host ""
+for ($r = 0; $r -lt $ROWS; $r++) {
+  $t = $r / ($ROWS - 1)
+  $fcol = 16 + 6 * (Ban-Lerp 5 2 $t) + 5           # face: bright cyan -> blue
+  $bcol = 16 + 6 * (Ban-Lerp 1 0 $t) + 1           # skirt: dark teal -> near-black
+  $line = ""
+  for ($c = 0; $c -lt $GW; $c++) {
+    $cell = $grid[$r][$c]
+    if ($cell -eq " ") { $line += " "; continue }
+    if ($cell -eq "F") {
+      $ch = $(if ($r -lt 6) { $BLK } else { $SHD })
+    } else {
+      $ch = $LTS
+    }
+    $col = $(if ($cell -eq "F") { $fcol } else { $bcol })
+    $line += $(if ($script:VT) { "$ESC[38;5;${col}m$ch" } else { $ch })
+  }
+  Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-foreach ($r in ($art -split "`n")) { Write-Host $r }
-Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21k rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21l rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
