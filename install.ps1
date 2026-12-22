@@ -149,7 +149,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-21o rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22a rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -235,6 +235,75 @@ try {
   Pop-Location
 }
 
+# Stream a file download with an inline single-line progress bar (bar, MB, speed, ETA).
+# Avoids PowerShell 5.1's top-of-window Invoke-WebRequest byte-counter overlay.
+function Download-WithProgress {
+  param(
+    [string]$Url,
+    [string]$OutFile,
+    [string]$Label = "download",
+    [int]$TimeoutSec = 120
+  )
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
+  $req = [System.Net.HttpWebRequest]::Create($Url)
+  $req.AllowAutoRedirect = $true
+  $req.Timeout = $TimeoutSec * 1000
+  $req.ReadWriteTimeout = $TimeoutSec * 1000
+  $req.UserAgent = "spannercg-local-win-installer"
+  $resp = $null
+  $inStream = $null
+  $outStream = $null
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $isRedirected = $false
+  try { $isRedirected = [Console]::IsOutputRedirected } catch { $isRedirected = $true }
+  try {
+    $resp = $req.GetResponse()
+    $total = [int64]$resp.ContentLength
+    $inStream = $resp.GetResponseStream()
+    $outStream = [System.IO.File]::Create($OutFile)
+    $buf = New-Object byte[] 65536
+    $done = [int64]0
+    $lastDrawMs = -200
+    $barW = 22
+    while (($read = $inStream.Read($buf, 0, $buf.Length)) -gt 0) {
+      $outStream.Write($buf, 0, $read)
+      $done += $read
+      $elapsedMs = $sw.ElapsedMilliseconds
+      if (-not $isRedirected -and (($elapsedMs - $lastDrawMs) -ge 120)) {
+        $lastDrawMs = $elapsedMs
+        $elapsedSec = [math]::Max(0.001, $sw.Elapsed.TotalSeconds)
+        $bps = $done / $elapsedSec
+        $spd = if ($bps -ge 1MB) { "{0:N1} MB/s" -f ($bps / 1MB) } else { "{0:N0} KB/s" -f ($bps / 1KB) }
+        $doneMb = "{0:N1}" -f ($done / 1MB)
+        if ($total -gt 0) {
+          $pct = [math]::Min(100, [int][math]::Floor(($done * 100.0) / $total))
+          $fill = [int][math]::Floor(($barW * $pct) / 100)
+          $bar = ("#" * $fill) + ("-" * ($barW - $fill))
+          $totMb = "{0:N1}" -f ($total / 1MB)
+          $etaSec = if ($bps -gt 0) { [math]::Max(0, ($total - $done) / $bps) } else { 0 }
+          $eta = if ($etaSec -ge 60) {
+            "{0}m {1:00}s" -f [int][math]::Floor($etaSec / 60), [int]($etaSec % 60)
+          } else {
+            "{0:N1}s" -f $etaSec
+          }
+          $line = "     $Label [$bar] {0,3}%  {1}/{2} MB  {3,9}  ETA {4}" -f $pct, $doneMb, $totMb, $spd, $eta
+        } else {
+          $line = "     $Label  {0} MB  {1,9}" -f $doneMb, $spd
+        }
+        Write-Host ("`r" + (PadBox $line 76)) -NoNewline
+      }
+    }
+    if (-not $isRedirected) {
+      Write-Host ("`r" + (" " * 76) + "`r") -NoNewline
+    }
+  } finally {
+    if ($outStream) { $outStream.Close() }
+    if ($inStream) { $inStream.Close() }
+    if ($resp) { $resp.Close() }
+    $sw.Stop()
+  }
+}
+
 # Optional prebuilt native Rust kernel download (SHA-256 verified, silent WASM fallback).
 $kernelStatus = "web-tree-sitter (WASM)"
 $kPlat = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "win32-arm64" } else { "win32-x64" }
@@ -251,7 +320,9 @@ if ($NoNativeKernel) {
   } else {
     "https://github.com/$ghSlug/releases/latest/download"
   }
+  $savedProg = $ProgressPreference
   try {
+    $ProgressPreference = "SilentlyContinue"
     $shaResp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$baseUrl/$assetName.sha256"
     $shaRaw = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
     $shaText = $shaRaw.Trim()
@@ -267,7 +338,7 @@ if ($NoNativeKernel) {
       } else {
         $kTmp = Join-Path $env:TEMP ("spannercg-kernel-" + [guid]::NewGuid().ToString("N").Substring(0,8) + ".node")
         try {
-          Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 "$baseUrl/$assetName" -OutFile $kTmp
+          Download-WithProgress -Url "$baseUrl/$assetName" -OutFile $kTmp -Label "kernel" -TimeoutSec 120
           $gotSha = (Get-FileHash -Algorithm SHA256 $kTmp).Hash.ToLowerInvariant()
           if ($gotSha -ne $expectedSha) {
             throw "SHA-256 mismatch for $assetName"
@@ -286,6 +357,8 @@ if ($NoNativeKernel) {
     } else {
       $kernelStatus = "web-tree-sitter (WASM fallback)"
     }
+  } finally {
+    $ProgressPreference = $savedProg
   }
 }
 Show-Step 3 "npm ci + build + link" "spannercg linked; $kernelStatus"
