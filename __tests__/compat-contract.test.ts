@@ -114,7 +114,7 @@ describe('Upstream Compatibility Contract', () => {
       'connect', 'setup', 'uninit', 'census', 'drop-repo', 'install', 'uninstall',
       'upgrade', 'version', 'doctor', 'compact', 'unlock', 'daemon',
       'index', 'sync', 'watch', 'working-tree', 'hooks', 'unhooks',
-      'status', 'repos', 'query', 'explore', 'node', 'files', 'callers', 'callees', 'impact', 'affected',
+      'status', 'repos', 'query', 'explore', 'node', 'files', 'callers', 'callees', 'impact', 'affected', 'map', 'audit',
       'serve', 'prompt-hook',
     ];
     for (const cmd of requiredCommands) {

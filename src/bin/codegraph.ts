@@ -55,6 +55,7 @@ import * as fs from 'fs';
 import { getCodeGraphDir, setCodeGraphDirOverride, hasCodeGraphDirOverride, isInitialized, isSpannerAttachRoot, unsafeIndexRootReason, findNearestCodeGraphRoot, planFrontload, hasStructuralKeyword, extractCodeTokens } from '../directory';
 import { extractProseCandidates } from '../search/identifier-segments';
 import { detectWorktreeIndexMismatch, worktreeMismatchWarning } from '../sync/worktree';
+import { classifyEdgeConfidence, type EdgeConfidence } from '../graph/solo-analysis';
 import { createShimmerProgress } from '../ui/shimmer-progress';
 import { getGlyphs } from '../ui/glyphs';
 import { ansiColorsEnabled } from '../ui/color';
@@ -1599,9 +1600,11 @@ program
   .option('--store-source', 'Store verbatim source code in Spanner to enable remote repo context for agents')
   .option('--no-store-source', 'Do not store verbatim source code in Spanner (symbol-only remote mode)')
   .option('--no-local-state', 'Do not create or persist a local .spannercg/ directory in the repository; index using a disposable scratch workspace in $TMPDIR (os.tmpdir(), deleted on exit) and publish to Spanner. Requires a Spanner backend; automatically enabled for env-pinned CI writers (SPANNERCG_SPANNER_*) with no local .spannercg/. Requires no prior init.')
+  .option('--docs', 'Also index Markdown documentation files (.md/.mdx) and link mentioned symbols to code')
   .addOption(new Option('--ephemeral', 'Deprecated alias for --no-local-state').hideHelp())
-  .action(async (pathArg: string | undefined, options: { force?: boolean; quiet?: boolean; verbose?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { force?: boolean; quiet?: boolean; verbose?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean; docs?: boolean }) => {
     const projectPath = resolveProjectPath(pathArg);
+    if (options.docs) process.env.SPANNERCG_INDEX_DOCS = '1';
     const noLocalState = await resolveNoLocalState(projectPath, options);
     const scipIndexPath = options.scip?.length ? options.scip.map((p) => path.resolve(p)) : undefined;
     if (scipIndexPath) {
@@ -1765,10 +1768,12 @@ program
   .option('--no-scip-guard', 'Acknowledge publishing WITHOUT a SCIP artifact over remote codebase knowledge that has compiler-verified coverage (downgrades verified results to best-effort matching)')
   .option('--store-source', 'Store verbatim source code in Spanner to enable remote repo context for agents')
   .option('--no-store-source', 'Do not store verbatim source code in Spanner (symbol-only remote mode)')
+  .option('--docs', 'Also index Markdown documentation files (.md/.mdx) and link mentioned symbols to code')
   .option('-v, --verbose', 'Show per-stage engineering timings ([push-timing] lines)')
-  .action(async (pathArg: string | undefined, options: { quiet?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean; verbose?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { quiet?: boolean; scip?: string[]; localState?: boolean; ephemeral?: boolean; scipGuard?: boolean; storeSource?: boolean; docs?: boolean; verbose?: boolean }) => {
     const projectPath = resolveProjectPath(pathArg);
     if (options.verbose) process.env.SPANNERCG_VERBOSE = '1';
+    if (options.docs) process.env.SPANNERCG_INDEX_DOCS = '1';
     if (options.storeSource !== undefined) {
       process.env.SPANNERCG_STORE_SOURCE = options.storeSource ? '1' : '0';
     }
@@ -2059,10 +2064,8 @@ async function collectLocalRuntimeDiagnostics(projectPath: string): Promise<{
   };
 }
 
-function normalizeProvenance(p?: string | null): 'scip' | 'tree-sitter' | 'heuristic' {
-  if (p === 'scip') return 'scip';
-  if (p === 'heuristic') return 'heuristic';
-  return 'tree-sitter';
+function normalizeProvenance(edge?: { provenance?: string | null; metadata?: Record<string, unknown> | null } | null): EdgeConfidence {
+  return classifyEdgeConfidence(edge);
 }
 
 program
@@ -3365,7 +3368,7 @@ program
       }
 
       const seen = new Set<string>();
-      const allCallers: Array<{ name: string; kind: string; filePath: string; startLine?: number; provenance: 'scip' | 'tree-sitter' | 'heuristic' }> = [];
+      const allCallers: Array<{ name: string; kind: string; filePath: string; startLine?: number; provenance: EdgeConfidence }> = [];
 
       for (const match of matches) {
         const exactMatch = match.node.name === symbol || match.node.name.endsWith(`.${symbol}`) || match.node.name.endsWith(`::${symbol}`);
@@ -3373,7 +3376,7 @@ program
         for (const c of await cg.getCallers(match.node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
+            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge) });
           }
         }
       }
@@ -3383,7 +3386,7 @@ program
         for (const c of await cg.getCallers(matches[0].node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
+            allCallers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge) });
           }
         }
       }
@@ -3450,7 +3453,7 @@ program
       }
 
       const seen = new Set<string>();
-      const allCallees: Array<{ name: string; kind: string; filePath: string; startLine?: number; provenance: 'scip' | 'tree-sitter' | 'heuristic' }> = [];
+      const allCallees: Array<{ name: string; kind: string; filePath: string; startLine?: number; provenance: EdgeConfidence }> = [];
 
       for (const match of matches) {
         const exactMatch = match.node.name === symbol || match.node.name.endsWith(`.${symbol}`) || match.node.name.endsWith(`::${symbol}`);
@@ -3458,7 +3461,7 @@ program
         for (const c of await cg.getCallees(match.node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
+            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge) });
           }
         }
       }
@@ -3467,7 +3470,7 @@ program
         for (const c of await cg.getCallees(matches[0].node.id)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge?.provenance) });
+            allCallees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine, provenance: normalizeProvenance(c.edge) });
           }
         }
       }
@@ -3633,11 +3636,14 @@ program
   .option('-p, --path <path>', 'Project path')
   .option('--repo <name>', 'Resolve against a repo indexed on the shared instance instead of the local project (pass repo-relative paths; no checkout needed)')
   .option('--stdin', 'Read file list from stdin (one per line)')
+  .option('--uncommitted', 'Use uncommitted files from git status (modified, staged, untracked)')
+  .option('--staged', 'Use staged files from git diff --cached')
+  .option('--base <ref>', 'Use files changed since <ref> plus uncommitted edits (e.g. --base main)')
   .option('-d, --depth <number>', 'Max dependency traversal depth', '5')
   .option('-f, --filter <glob>', 'Custom glob filter for test files (e.g. "e2e/*.spec.ts")')
   .option('-j, --json', 'Output as JSON')
   .option('-q, --quiet', 'Only output file paths, no decoration')
-  .action(async (fileArgs: string[], options: { path?: string; repo?: string; stdin?: boolean; depth?: string; filter?: string; json?: boolean; quiet?: boolean }) => {
+  .action(async (fileArgs: string[], options: { path?: string; repo?: string; stdin?: boolean; uncommitted?: boolean; staged?: boolean; base?: string; depth?: string; filter?: string; json?: boolean; quiet?: boolean }) => {
     const projectPath = resolveProjectPath(options.path);
 
     try {
@@ -3655,13 +3661,24 @@ program
         cg = await CodeGraph.open(projectPath);
       }
 
-      // Collect changed files from args or stdin
+      // Collect changed files from args, stdin, or git diff flags
       let changedFiles: string[] = [...(fileArgs || [])];
 
       if (options.stdin) {
         const stdinData = fs.readFileSync(0, 'utf-8');
         const stdinFiles = stdinData.split('\n').map(f => f.trim()).filter(Boolean);
         changedFiles.push(...stdinFiles);
+      }
+
+      if (options.uncommitted || options.staged || options.base) {
+        const { collectGitChangedFiles } = await import('../graph/solo-analysis');
+        changedFiles.push(
+          ...collectGitChangedFiles(projectPath, {
+            uncommitted: options.uncommitted,
+            staged: options.staged,
+            base: options.base,
+          })
+        );
       }
 
       // Normalize inputs to the project-relative, forward-slash form the index
@@ -4280,6 +4297,87 @@ program
     }
   });
 
+program
+  .command('map [path]')
+  .description('Generate an architecture map: auto-detected communities, hub symbols, circular deps, and confidence summary')
+  .option('--md [file]', 'Output as Markdown (optionally write directly to <file>)')
+  .option('--mermaid', 'Output subsystem coupling as a Mermaid flowchart')
+  .option('--max-hubs <n>', 'Maximum hub symbols to show (default 15)', (v: string) => parseInt(v, 10))
+  .option('--max-communities <n>', 'Maximum communities to show (default 12)', (v: string) => parseInt(v, 10))
+  .option('-j, --json', 'Output as JSON')
+  .action(async (pathArg: string | undefined, options: { md?: string | boolean; mermaid?: boolean; maxHubs?: number; maxCommunities?: number; json?: boolean }) => {
+    const projectPath = resolveProjectPath(pathArg);
+    if (!isInitialized(projectPath)) {
+      error(`SpannerCG not initialized in ${projectPath} — run \`spannercg index\` first.`);
+      process.exitCode = 1;
+      return;
+    }
+    const { createDatabase } = await import('../db/sqlite-adapter');
+    const { computeCodebaseMap, renderMapText, renderMapMarkdown, renderMapMermaid } = await import('../graph/solo-analysis');
+    const dbFile = path.join(getCodeGraphDir(projectPath), 'spannercg.db');
+    const { db } = createDatabase(dbFile, { readOnly: true });
+    try {
+      db.pragma('busy_timeout = 5000');
+      const map = computeCodebaseMap(db, {
+        maxHubs: Number.isFinite(options.maxHubs) && (options.maxHubs ?? 0) > 0 ? options.maxHubs : 15,
+        maxCommunities: Number.isFinite(options.maxCommunities) && (options.maxCommunities ?? 0) > 0 ? options.maxCommunities : 12,
+      });
+      if (options.json) {
+        console.log(JSON.stringify(map, null, 2));
+      } else if (options.mermaid) {
+        console.log(renderMapMermaid(map));
+      } else if (options.md !== undefined) {
+        const md = renderMapMarkdown(map, path.basename(projectPath));
+        if (typeof options.md === 'string' && options.md.trim().length > 0) {
+          const outPath = path.resolve(options.md);
+          fs.writeFileSync(outPath, md, 'utf8');
+          info(`Wrote architecture map to ${outPath}`);
+        } else {
+          console.log(md);
+        }
+      } else {
+        console.log(renderMapText(map));
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+program
+  .command('audit [path]')
+  .description('Audit local graph hygiene: unreferenced symbols, circular deps, failed refs, and ambiguous edges')
+  .option('--include-tests', 'Include test files in unreferenced-symbol detection')
+  .option('--exported-only', 'Only report unreferenced exported symbols')
+  .option('-l, --limit <n>', 'Maximum unreferenced symbols to list (default 25)', (v: string) => parseInt(v, 10))
+  .option('-j, --json', 'Output as JSON')
+  .action(async (pathArg: string | undefined, options: { includeTests?: boolean; exportedOnly?: boolean; limit?: number; json?: boolean }) => {
+    const projectPath = resolveProjectPath(pathArg);
+    if (!isInitialized(projectPath)) {
+      error(`SpannerCG not initialized in ${projectPath} — run \`spannercg index\` first.`);
+      process.exitCode = 1;
+      return;
+    }
+    const { createDatabase } = await import('../db/sqlite-adapter');
+    const { computeRepoAudit, renderAuditText } = await import('../graph/solo-analysis');
+    const dbFile = path.join(getCodeGraphDir(projectPath), 'spannercg.db');
+    const { db } = createDatabase(dbFile, { readOnly: true });
+    try {
+      db.pragma('busy_timeout = 5000');
+      const audit = computeRepoAudit(db, {
+        includeTests: Boolean(options.includeTests),
+        exportedOnly: Boolean(options.exportedOnly),
+        limit: Number.isFinite(options.limit) && (options.limit ?? 0) > 0 ? options.limit : 25,
+      });
+      if (options.json) {
+        console.log(JSON.stringify(audit, null, 2));
+      } else {
+        console.log(renderAuditText(audit));
+      }
+    } finally {
+      db.close();
+    }
+  });
+
 // ── Help layout: group commands by what the user is trying to do (maintainer
 // request). Groups render in the order first encountered over registration
 // order, which here reads as the user journey: set up → index → explore.
@@ -4290,7 +4388,7 @@ const HELP_GROUPS: Record<string, string[]> = {
   // they inventory and report on what's indexed — managing the estate —
   // while Explore is for asking questions OF the code knowledge itself.
   'Index & manage repos:': ['index', 'sync', 'watch', 'working-tree', 'hooks', 'unhooks', 'census', 'attach', 'drop-repo', 'uninit', 'unlock', 'repos', 'status'],
-  'Explore code knowledge:': ['explore', 'query', 'callers', 'callees', 'impact', 'affected', 'files', 'node'],
+  'Explore code knowledge:': ['explore', 'query', 'callers', 'callees', 'impact', 'affected', 'map', 'audit', 'files', 'node'],
   'Utilities:': ['daemon', 'doctor', 'compact', 'help'],
 };
 for (const cmd of program.commands) {

@@ -81,6 +81,12 @@ export interface ProjectConfig {
    * without a local checkout. Defaults to `false` (opt-in).
    */
   storeSource?: boolean;
+  /**
+   * Opt-in: index Markdown documentation files (`.md` / `.mdx`) as heading
+   * `module` nodes linked to backticked code symbols/files. Defaults to `false`
+   * so stock `isSourceFile('README.md')` stays `false`.
+   */
+  indexDocs?: boolean;
 }
 
 /** Parsed, validated view of a project's `spannercg.json`. */
@@ -89,6 +95,7 @@ interface ParsedConfig {
   includeIgnored: string[];
   exclude: string[];
   include: string[];
+  indexDocs: boolean;
 }
 
 interface CacheEntry {
@@ -111,6 +118,7 @@ const EMPTY_CONFIG: ParsedConfig = Object.freeze({
   includeIgnored: Object.freeze([]) as unknown as string[],
   exclude: Object.freeze([]) as unknown as string[],
   include: Object.freeze([]) as unknown as string[],
+  indexDocs: false,
 });
 
 /**
@@ -163,15 +171,17 @@ function parseConfig(file: string): ParsedConfig {
   const includeIgnored = extractIncludeIgnored(parsed, file);
   const exclude = extractExclude(parsed, file);
   const include = extractInclude(parsed, file);
+  const indexDocs = (parsed as ProjectConfig).indexDocs === true;
   if (
     extensions === EMPTY_EXTENSIONS &&
     includeIgnored.length === 0 &&
     exclude.length === 0 &&
-    include.length === 0
+    include.length === 0 &&
+    !indexDocs
   ) {
     return EMPTY_CONFIG;
   }
-  return { extensions, includeIgnored, exclude, include };
+  return { extensions, includeIgnored, exclude, include, indexDocs };
 }
 
 /**
@@ -312,7 +322,11 @@ function loadParsedConfig(rootDir: string): ParsedConfig {
  * map when there is no `spannercg.json` (the zero-config default).
  */
 export function loadExtensionOverrides(rootDir: string): Record<string, Language> {
-  return loadParsedConfig(rootDir).extensions;
+  const parsed = loadParsedConfig(rootDir);
+  if (parsed.indexDocs || process.env.SPANNERCG_INDEX_DOCS === '1') {
+    return { '.md': 'markdown', '.mdx': 'markdown', ...parsed.extensions };
+  }
+  return parsed.extensions;
 }
 
 /**

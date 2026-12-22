@@ -196,6 +196,9 @@ export function crossesKnownFamily(a: string, b: string): boolean {
  */
 function applyLanguageGate(candidates: Node[], ref: UnresolvedRef): Node[] {
   if (ref.referenceKind === 'references' || ref.referenceKind === 'function_ref') {
+    if (ref.referenceKind === 'references' && ref.language === 'markdown') {
+      return candidates.filter((c) => c.language !== 'markdown');
+    }
     return candidates.filter((c) => sameLanguageFamily(c.language, ref.language));
   }
   if (ref.referenceKind === 'imports') {
