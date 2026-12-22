@@ -149,7 +149,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22b rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22c rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -167,74 +167,20 @@ function Run-Cmd([string]$cmdline) {
   return $LASTEXITCODE
 }
 
-# Strip clack box dressing (border/bullet chars, blank separators) from
-# captured installer output so only the meaningful lines print. Glyphs via
-# [char] codes - the source stays pure ASCII.
-function Clean-Clack([string]$out) {
-  $box = ([string][char]0x2502) + ([string][char]0x250C) + ([string][char]0x2510) + ([string][char]0x2514) + ([string][char]0x2518) + ([string][char]0x251C) + ([string][char]0x2524) + ([string][char]0x2500) + ([string][char]0x2501) + ([string][char]0x25C6) + ([string][char]0x25C7) + ([string][char]0x25CF) + ([string][char]0x2714) + ([string][char]0x2718) + ([string][char]0x256D) + ([string][char]0x256E) + ([string][char]0x2570) + ([string][char]0x256F)
-  $chars = $box.ToCharArray()
-  $lines = @()
-  foreach ($ln in ($out -split "`n")) {
-    $t = (($ln -replace "$ESC\[[0-9;]*m", "").Trim()).Trim($chars).Trim()
-    if ($t) { $lines += $t }
-  }
-  return ($lines -join [Environment]::NewLine)
-}
-
-# -- 1 - prerequisites --------------------------------------------------------
-Require-Command "git" "Install Git for Windows first."
-Require-Command "node" "Install Node.js 22.16+ first."
-$nodeVer = (& node -p "process.versions.node").Trim()
-if ([version]$nodeVer -lt [version]"22.16.0") {
-  throw "Node.js >= 22.16.0 is required (found $nodeVer)."
-}
-Show-Step 1 "git + node >= 22.16" "OK (node $nodeVer)"
-
-# -- 2 - clone / update the repo ------------------------------------------------
-if (Test-Path "$InstallDir\.git") {
-  if ($Ref -ne "") {
-    $rc = Run-Cmd "git -C `"$InstallDir`" fetch -q origin `"$Ref`" >nul 2>&1"
-    if ($rc -ne 0) { throw "git fetch $Ref failed (exit $rc)" }
-    $rc = Run-Cmd "git -C `"$InstallDir`" checkout -q FETCH_HEAD >nul 2>&1"
-    if ($rc -ne 0) { throw "git checkout $Ref failed (exit $rc)" }
-    $repoStatus = "checked out $Ref"
-  } else {
-    # A previous -Ref run leaves a detached HEAD; return to the tracking branch.
-    Run-Cmd "git -C `"$InstallDir`" symbolic-ref -q HEAD >nul 2>&1" | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-      $rc = Run-Cmd "git -C `"$InstallDir`" checkout -q main >nul 2>&1"
-      if ($rc -ne 0) { throw "detached HEAD and 'main' checkout failed (exit $rc)" }
-    }
-    $rc = Run-Cmd "git -C `"$InstallDir`" pull --ff-only >nul 2>&1"
-    if ($rc -ne 0) { throw "git pull failed (exit $rc)" }
-    $repoStatus = "updated (pull --ff-only)"
-  }
-} else {
-  if ($Ref -ne "") {
-    $rc = Run-Cmd "git clone --branch `"$Ref`" `"$RepoUrl`" `"$InstallDir`" >nul 2>&1"
-    if ($rc -ne 0) { throw "git clone $Ref failed (exit $rc)" }
-    $repoStatus = "cloned $Ref"
-  } else {
-    $rc = Run-Cmd "git clone `"$RepoUrl`" `"$InstallDir`" >nul 2>&1"
-    if ($rc -ne 0) { throw "git clone failed (exit $rc)" }
-    $repoStatus = "cloned"
-  }
-}
-Show-Step 2 "repo (clone/update)" $repoStatus 36
-
-# -- 3 - build + link the CLI ----------------------------------------------------
+# Run a hidden native command while painting a live single-line inline spinner
+# with active sub-step name and elapsed time.
 function Run-StepCmd {
   param(
     [int]$Index,
     [string]$Label,
     [string]$SubStep,
     [string]$CommandLine,
-    [string]$WorkDir
+    [string]$WorkDir = ""
   )
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = "cmd.exe"
   $psi.Arguments = "/c $CommandLine >nul 2>&1"
-  $psi.WorkingDirectory = $WorkDir
+  if ($WorkDir) { $psi.WorkingDirectory = $WorkDir }
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $proc = [System.Diagnostics.Process]::Start($psi)
@@ -264,6 +210,63 @@ function Run-StepCmd {
   }
 }
 
+# Strip clack box dressing (border/bullet chars, blank separators) from
+# captured installer output so only the meaningful lines print. Glyphs via
+# [char] codes - the source stays pure ASCII.
+function Clean-Clack([string]$out) {
+  $box = ([string][char]0x2502) + ([string][char]0x250C) + ([string][char]0x2510) + ([string][char]0x2514) + ([string][char]0x2518) + ([string][char]0x251C) + ([string][char]0x2524) + ([string][char]0x2500) + ([string][char]0x2501) + ([string][char]0x25C6) + ([string][char]0x25C7) + ([string][char]0x25CF) + ([string][char]0x2714) + ([string][char]0x2718) + ([string][char]0x256D) + ([string][char]0x256E) + ([string][char]0x2570) + ([string][char]0x256F)
+  $chars = $box.ToCharArray()
+  $lines = @()
+  foreach ($ln in ($out -split "`n")) {
+    $t = (($ln -replace "$ESC\[[0-9;]*m", "").Trim()).Trim($chars).Trim()
+    if ($t) { $lines += $t }
+  }
+  return ($lines -join [Environment]::NewLine)
+}
+
+# -- 1 - prerequisites --------------------------------------------------------
+Require-Command "git" "Install Git for Windows first."
+Require-Command "node" "Install Node.js 22.16+ first."
+$nodeVer = (& node -p "process.versions.node").Trim()
+if ([version]$nodeVer -lt [version]"22.16.0") {
+  throw "Node.js >= 22.16.0 is required (found $nodeVer)."
+}
+Show-Step 1 "git + node >= 22.16" "OK (node $nodeVer)"
+
+# -- 2 - clone / update the repo ------------------------------------------------
+$step2Label = "repo (clone/update)"
+if (Test-Path "$InstallDir\.git") {
+  if ($Ref -ne "") {
+    $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git fetch $Ref" -CommandLine "git -C `"$InstallDir`" fetch -q origin `"$Ref`""
+    if ($rc -ne 0) { throw "git fetch $Ref failed (exit $rc)" }
+    $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git checkout $Ref" -CommandLine "git -C `"$InstallDir`" checkout -q FETCH_HEAD"
+    if ($rc -ne 0) { throw "git checkout $Ref failed (exit $rc)" }
+    $repoStatus = "checked out $Ref"
+  } else {
+    # A previous -Ref run leaves a detached HEAD; return to the tracking branch.
+    Run-Cmd "git -C `"$InstallDir`" symbolic-ref -q HEAD >nul 2>&1" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git checkout main" -CommandLine "git -C `"$InstallDir`" checkout -q main"
+      if ($rc -ne 0) { throw "detached HEAD and 'main' checkout failed (exit $rc)" }
+    }
+    $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git pull --ff-only" -CommandLine "git -C `"$InstallDir`" pull --ff-only"
+    if ($rc -ne 0) { throw "git pull failed (exit $rc)" }
+    $repoStatus = "updated (pull --ff-only)"
+  }
+} else {
+  if ($Ref -ne "") {
+    $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git clone $Ref" -CommandLine "git clone --branch `"$Ref`" `"$RepoUrl`" `"$InstallDir`""
+    if ($rc -ne 0) { throw "git clone $Ref failed (exit $rc)" }
+    $repoStatus = "cloned $Ref"
+  } else {
+    $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git clone" -CommandLine "git clone `"$RepoUrl`" `"$InstallDir`""
+    if ($rc -ne 0) { throw "git clone failed (exit $rc)" }
+    $repoStatus = "cloned"
+  }
+}
+Show-Step 2 $step2Label $repoStatus 36
+
+# -- 3 - build + link the CLI ----------------------------------------------------
 $step3Label = "npm ci + build + link"
 $rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm ci" -CommandLine "npm ci" -WorkDir $InstallDir
 if ($rc -ne 0) { throw "npm ci failed (exit $rc)" }
@@ -642,11 +645,11 @@ if ($selected -contains "antigravity") {
   # Capture through cmd with streams nulled: the raw agy output (incl. the
   # scary-looking folder-lock "Error:" line on re-runs) stays out of the
   # console; the step line + summary note carry the truth.
-  Run-Cmd "agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin >nul 2>&1" | Out-Null
+  $plugRc = Run-StepCmd -Index 7 -Label "Antigravity extras" -SubStep "agy plugin install" -CommandLine "agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin"
   if (-not (Test-Path "$pluginDir\plugin.json")) {
     throw "agy plugin install failed - the spannercg plugin is not present under $pluginDir."
   }
-  $pluginLocked = ($LASTEXITCODE -ne 0)
+  $pluginLocked = ($plugRc -ne 0)
   $skillStatus = ""
   if ($NoCompanionSkill) {
     if (Test-Path $companionSkillDir) { Remove-Item $companionSkillDir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -672,7 +675,7 @@ if ($selected -contains "antigravity") {
     $env:Path = "$env:LOCALAPPDATA\agy\bin;$env:Path"
     $pl = (& cmd /c "agy plugin list 2>nul") -join "`n"
     if ($pl -match "spannercg") {
-      Run-Cmd "agy plugin uninstall spannercg >nul 2>&1" | Out-Null
+      Run-StepCmd -Index 7 -Label "Antigravity extras" -SubStep "agy plugin uninstall" -CommandLine "agy plugin uninstall spannercg" | Out-Null
       $pluginRemoved = $true
     }
   }
