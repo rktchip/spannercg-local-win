@@ -148,7 +148,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   }
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
-$buildTag = "[build 12-22e rktchip]"
+$buildTag = "[build 12-22f rktchip]"
 Write-Host (C 90 ($buildTag.PadLeft($GW)))
 Write-Host ""
 Write-Host (C 37 "   Local code graph for AI agents - SQLite, MCP & Rust kernel")
@@ -234,17 +234,23 @@ $nodeVer = (& node -p "process.versions.node").Trim()
 if ([version]$nodeVer -lt [version]"22.16.0") {
   throw "Node.js >= 22.16.0 is required (found $nodeVer)."
 }
-Show-Step 1 "git + node >= 22.16" "OK (node $nodeVer)"
+$gitVerRaw = (& git --version | Select-Object -First 1)
+$gitVer = if ($gitVerRaw -match "([0-9]+\.[0-9]+(?:\.[0-9]+)?)") { $Matches[1] } else { "ok" }
+$hostPlat = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "win32-arm64" } else { "win32-x64" }
+Show-Step 1 "git + node >= 22.16" "OK (node $nodeVer, git $gitVer, $hostPlat)"
 
 # -- 2 - clone / update the repo ------------------------------------------------
 $step2Label = "repo (clone/update)"
+$beforeSha = ""
 if (Test-Path "$InstallDir\.git") {
+  try { $beforeSha = (& git -C "$InstallDir" rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim() } catch { }
   if ($Ref -ne "") {
     $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git fetch $Ref" -CommandLine "git -C `"$InstallDir`" fetch -q origin `"$Ref`""
     if ($rc -ne 0) { throw "git fetch $Ref failed (exit $rc)" }
     $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git checkout $Ref" -CommandLine "git -C `"$InstallDir`" checkout -q FETCH_HEAD"
     if ($rc -ne 0) { throw "git checkout $Ref failed (exit $rc)" }
-    $repoStatus = "checked out $Ref"
+    $afterSha = (& git -C "$InstallDir" rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim()
+    $repoStatus = "checked out $Ref ($afterSha)"
   } else {
     # A previous -Ref run leaves a detached HEAD; return to the tracking branch.
     Run-Cmd "git -C `"$InstallDir`" symbolic-ref -q HEAD >nul 2>&1" | Out-Null
@@ -254,22 +260,32 @@ if (Test-Path "$InstallDir\.git") {
     }
     $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git pull --ff-only" -CommandLine "git -C `"$InstallDir`" pull --ff-only"
     if ($rc -ne 0) { throw "git pull failed (exit $rc)" }
-    $repoStatus = "updated (pull --ff-only)"
+    $afterSha = (& git -C "$InstallDir" rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim()
+    $repoStatus = if ($beforeSha -and $afterSha -and $beforeSha -eq $afterSha) {
+      "already at $afterSha"
+    } elseif ($beforeSha -and $afterSha) {
+      "updated ($beforeSha -> $afterSha)"
+    } else {
+      "updated (pull --ff-only)"
+    }
   }
 } else {
   if ($Ref -ne "") {
     $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git clone $Ref" -CommandLine "git clone --branch `"$Ref`" `"$RepoUrl`" `"$InstallDir`""
     if ($rc -ne 0) { throw "git clone $Ref failed (exit $rc)" }
-    $repoStatus = "cloned $Ref"
+    $afterSha = (& git -C "$InstallDir" rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim()
+    $repoStatus = "cloned $Ref ($afterSha)"
   } else {
     $rc = Run-StepCmd -Index 2 -Label $step2Label -SubStep "git clone" -CommandLine "git clone `"$RepoUrl`" `"$InstallDir`""
     if ($rc -ne 0) { throw "git clone failed (exit $rc)" }
-    $repoStatus = "cloned"
+    $afterSha = (& git -C "$InstallDir" rev-parse --short HEAD 2>$null | Select-Object -First 1).Trim()
+    $repoStatus = if ($afterSha) { "cloned ($afterSha)" } else { "cloned" }
   }
 }
 Show-Step 2 $step2Label $repoStatus 36
 
 # -- 3 - build + link the CLI ----------------------------------------------------
+$step3Sw = [System.Diagnostics.Stopwatch]::StartNew()
 $step3Label = "npm ci + build + link"
 $rc = Run-StepCmd -Index 3 -Label $step3Label -SubStep "npm ci" -CommandLine "npm ci" -WorkDir $InstallDir
 if ($rc -ne 0) { throw "npm ci failed (exit $rc)" }
@@ -428,9 +444,13 @@ if ($kernelStatus -like "native*" -and (Test-Path $kDest)) {
   } catch { }
   if (-not $kMeta) { $kMeta = "$kPlat, $kSizeMb" }
   $kTag = if ($kernelStatus -like "*prebuilt*") { "prebuilt" } elseif ($kernelStatus -like "*up to date*") { "up to date" } else { "local" }
-  $kernelStatus = "native Rust kernel $kMeta ($kTag)"
+  $kShaShort = ""
+  if ($expectedSha -and $expectedSha.Length -ge 8) { $kShaShort = ", sha256:$($expectedSha.Substring(0,8))" }
+  $kernelStatus = "native Rust kernel $kMeta$kShaShort ($kTag)"
 }
-Show-Step 3 "npm ci + build + link" "spannercg linked; $kernelStatus"
+$step3Sw.Stop()
+$step3Time = "{0:N1}s" -f $step3Sw.Elapsed.TotalSeconds
+Show-Step 3 "npm ci + build + link" "spannercg linked ($step3Time); $kernelStatus"
 
 # -- 4 - agent selection (checkbox menu) ------------------------------------------
 # Target table mirrors the upstream installer registry (src/installer/targets).
@@ -679,13 +699,18 @@ if ($selected -contains "antigravity") {
     Copy-Item -Force $companionSkillSrc (Join-Path $companionSkillDir "SKILL.md")
     $skillStatus = ", companion skill installed"
   }
+  $agyVerInline = ""
+  try {
+    $av = (& cmd /c "agy --version 2>nul" | Select-Object -First 1)
+    if ($av) { $agyVerInline = " " + ([string]$av).Trim() }
+  } catch { }
   if ($pluginLocked) {
     # Cosmetic on re-runs: the already-installed plugin folder is held open by
     # a running Antigravity, so the in-place replace fails. Old copy stays valid.
     $pluginNote = "plugin update skipped - folder locked; copy kept"
-    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin locked-note$skillStatus" 33
+    Show-Step 7 "Antigravity extras" "agy$agyVerInline, official plugin (locked-note)$skillStatus" 33
   } else {
-    Show-Step 7 "Antigravity extras" "agy $agyStatus, plugin installed$skillStatus" 32
+    Show-Step 7 "Antigravity extras" "agy$agyVerInline, official plugin$skillStatus" 32
   }
 } else {
   # Box unchecked on a re-run: remove the plugin + companion skill too (MCP
@@ -755,7 +780,17 @@ if ($RepoPath -ne "") {
     $hookStatus = "skipped ($RepoPath is not a git repo)"
   }
 }
-Show-Step 8 "config (sqlite) + hooks" "$cfgStatus; working-tree: $wtState; hooks: $hookStatus" 36
+$regCountNote = ""
+$regDbPath = Join-Path $dbDirPath "registry.db"
+if (Test-Path $regDbPath) {
+  try {
+    $cnt = (& node -e "try{const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});const r=d.prepare('SELECT COUNT(*) AS n FROM repos').get();d.close();console.log(r.n)}catch{}" $regDbPath 2>$null | Select-Object -First 1)
+    if ($cnt -match "^[0-9]+$") {
+      $regCountNote = "; $cnt repo(s) in registry"
+    }
+  } catch { }
+}
+Show-Step 8 "config (sqlite) + hooks" "$cfgStatus$regCountNote; working-tree: $wtState; hooks: $hookStatus" 36
 
 # -- summary ------------------------------------------------------------------------
 function Ver([string]$cmdline, [string]$fallback = "unknown") {
