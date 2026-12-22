@@ -252,7 +252,9 @@ if ($NoNativeKernel) {
     "https://github.com/$ghSlug/releases/latest/download"
   }
   try {
-    $shaText = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$baseUrl/$assetName.sha256").Content.Trim()
+    $shaResp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$baseUrl/$assetName.sha256"
+    $shaRaw = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
+    $shaText = $shaRaw.Trim()
     $expectedSha = ($shaText -split "\s+")[0].ToLowerInvariant()
     if ($expectedSha -match "^[0-9a-f]{64}$") {
       $alreadyGood = $false
