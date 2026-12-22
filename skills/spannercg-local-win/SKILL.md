@@ -54,8 +54,8 @@ specifically relevant:
   (non-destructive marker blocks honoring `core.hooksPath`).
 - **Health, processes & compaction:** `spannercg doctor` (10 checks),
   `spannercg processes` (alias `ps` — lists live `serve --mcp` processes and
-  lock files), `spannercg unlock --kill-mcp` (stops them before a full `index`),
-  and `spannercg compact` (WAL checkpoint + `VACUUM`).
+  lock files), `spannercg stop` (stops daemons + MCP processes + clears stale
+  locks before a full `index`), and `spannercg compact` (WAL checkpoint + `VACUUM`).
 
 ## Guardrails
 

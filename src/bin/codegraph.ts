@@ -3449,7 +3449,62 @@ program
         console.log(`  PID ${String(p.pid).padEnd(7)} (parent ${String(p.ppid).padEnd(6)})  ${p.label}`);
       }
       console.log();
-      info('Use `spannercg sync` for live updates without stopping these, or `spannercg unlock --kill-mcp` to stop them before a full `spannercg index`.');
+      info('Use `spannercg sync` for live updates without stopping these, or `spannercg stop` to stop them before a full `spannercg index`.');
+    }
+  });
+
+program
+  .command('stop [path]')
+  .description('Stop all running SpannerCG daemons and serve --mcp processes, and clear any stale lock file')
+  .action(async (pathArg: string | undefined) => {
+    const projectPath = resolveProjectPath(pathArg);
+    let stoppedTotal = 0;
+
+    // 1. Stop any registered background daemons.
+    try {
+      const { listDaemons, stopDaemonAt } = await import('../mcp/daemon-registry');
+      const daemons = listDaemons();
+      for (const d of daemons) {
+        try {
+          stopDaemonAt(d.root);
+          success(`Stopped daemon (pid ${d.pid}) — ${d.root}`);
+          stoppedTotal++;
+        } catch (err) {
+          warn(`Could not stop daemon pid ${d.pid}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } catch { /* best-effort daemon registry cleanup */ }
+
+    // 2. Stop live stdio `serve --mcp` processes spawned by AI clients.
+    const procs = listSpannerMcpProcesses();
+    for (const p of procs) {
+      try {
+        process.kill(p.pid, 'SIGTERM');
+        success(`Stopped MCP process PID ${p.pid} (${p.label})`);
+        stoppedTotal++;
+      } catch (err) {
+        warn(`Could not stop PID ${p.pid}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    // 3. Remove stale lock file if present.
+    if (isInitialized(projectPath)) {
+      const lockPath = path.join(getCodeGraphDir(projectPath), 'spannercg.lock');
+      if (fs.existsSync(lockPath)) {
+        try {
+          fs.unlinkSync(lockPath);
+          success(`Removed lock file: ${lockPath}`);
+          stoppedTotal++;
+        } catch (err) {
+          warn(`Could not remove lock file: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
+
+    if (stoppedTotal === 0) {
+      info('Nothing to stop — no SpannerCG daemons, MCP processes, or lock files found.');
+    } else if (procs.length > 0) {
+      info('Restart your agent/IDE after re-indexing so it reconnects to MCP.');
     }
   });
 
@@ -4657,7 +4712,7 @@ const HELP_GROUPS: Record<string, string[]> = {
   // while Explore is for asking questions OF the code knowledge itself.
   'Index & manage repos:': ['index', 'sync', 'watch', 'working-tree', 'hooks', 'unhooks', 'census', 'attach', 'drop-repo', 'uninit', 'unlock', 'repos', 'status'],
   'Explore code knowledge:': ['explore', 'query', 'callers', 'callees', 'impact', 'affected', 'map', 'audit', 'files', 'node'],
-  'Utilities:': ['daemon', 'processes', 'doctor', 'compact', 'help'],
+  'Utilities:': ['daemon', 'processes', 'stop', 'doctor', 'compact', 'help'],
 };
 for (const cmd of program.commands) {
   for (const [heading, names] of Object.entries(HELP_GROUPS)) {

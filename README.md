@@ -197,9 +197,10 @@ by repo id in the registry at `%APPDATA%\spannercg\sqlite\registry.db`.
 - `spannercg processes` (alias `ps`) — list running SpannerCG `serve --mcp`
   processes and lockfiles that may hold `spannercg.db` open on Windows (`--json`
   supported).
-- `spannercg unlock [path] --kill-mcp` — remove stale `spannercg.lock` and stop
-  live `serve --mcp` processes before a full `spannercg index` (for normal
-  updates, use `spannercg sync` instead — no stop needed).
+- `spannercg stop [path]` — stop all running SpannerCG daemons and `serve --mcp`
+  processes and clear any stale `spannercg.lock` before a full `spannercg index`
+  (alias workflow: `spannercg unlock --kill-mcp`; for normal updates, just run
+  `spannercg sync` — no stop needed).
 - `spannercg doctor` — one-shot health check (10 checks): Node >= 22.16,
   `node:sqlite` + FTS5 probe, BOM-free machine config, backend config,
   `registry.db` readability, `mcp_config.json` wiring, active parser engine

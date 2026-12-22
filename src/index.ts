@@ -459,8 +459,8 @@ export class CodeGraph {
       const reason = err instanceof Error ? err.message : String(err);
       throw new Error(
         `Could not rebuild the index — the database file is in use (${reason}). ` +
-          `Stop any running SpannerCG MCP server/daemon for this project and retry, ` +
-          `or remove the ${getCodeGraphDir(resolvedRoot)} directory and run "spannercg index".`
+          `Use "spannercg sync" to update live without stopping agents, or run ` +
+          `"spannercg stop" (see "spannercg processes") and retry "spannercg index".`
       );
     }
 
