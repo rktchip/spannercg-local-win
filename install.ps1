@@ -149,7 +149,7 @@ for ($r = 0; $r -lt $ROWS; $r++) {
   Write-Host ($line.TrimEnd() + $(if ($script:VT) { "$ESC[0m" } else { "" }))
 }
 Write-Host ""
-Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22c rktchip]")
+Write-Host (C 37 "   SpannerCG CLI + MCP on node:sqlite - no Spanner   [build 12-22d rktchip]")
 Write-Host ""
 
 function Require-Command([string]$Name, [string]$Hint) {
@@ -535,6 +535,8 @@ $selectedNames = if ($selected.Count) { ($selected | ForEach-Object { ($targets 
 Show-Step 4 "agent selection ($menuMode)" $selectedNames 36
 
 # -- 5 - install for the selected agents ------------------------------------------
+# Resolve the .cmd shim first so Restricted ExecutionPolicy never blocks spannercg.ps1.
+$spannercgBin = if (Get-Command "spannercg.cmd" -ErrorAction SilentlyContinue) { "spannercg.cmd" } else { "spannercg" }
 $agentStatus = @{}
 foreach ($t in $targets) { $agentStatus[$t.Id] = "skipped" }
 if ($selected.Count -gt 0) {
@@ -544,7 +546,7 @@ if ($selected.Count -gt 0) {
   # Pipe stdout: clack then stays in plain-line mode. Its TUI frame redraws
   # use relative cursor moves that land on the banner/steps above it in a
   # real console (the interlacing until its outro finishes).
-  $installOut = spannercg install -t $idList -l global -y | Out-String
+  $installOut = & $spannercgBin install -t $idList -l global -y | Out-String
   if ($LASTEXITCODE -ne 0) { throw "spannercg install failed (exit $LASTEXITCODE)" }
   $cleaned = Clean-Clack $installOut
   if ($cleaned.Trim()) { Write-Host $cleaned }
@@ -560,7 +562,7 @@ if ($deselected.Count -gt 0) {
   $deselectList = $deselected -join ","
   # --keep-cli: this script manages the CLI via npm link - never let the
   # uninstaller prompt for (or remove) the global package. -y: non-interactive.
-  $deselectOut = (spannercg uninstall -t $deselectList -l global --keep-cli -y | Out-String)
+  $deselectOut = (& $spannercgBin uninstall -t $deselectList -l global --keep-cli -y | Out-String)
   if ($LASTEXITCODE -ne 0) { throw "spannercg uninstall failed (exit $LASTEXITCODE)" }
   # Per-agent truth from the uninstaller's own report: an agent it found
   # "not configured" was never installed -> report "skipped", not "removed".
@@ -700,7 +702,7 @@ $dbDirPath = Join-Path $dataDir "sqlite"
 # pre-creates the local registry). Fall back to a direct BOM-free JSON write
 # if the CLI call did not produce the registry. The sqlite machine config is
 # exactly {backend, dbDir} - there are no extra fields (global-config.ts).
-spannercg setup --backend sqlite --db-dir $dbDirPath | Out-Null
+& $spannercgBin setup --backend sqlite --db-dir $dbDirPath | Out-Null
 if (Test-Path (Join-Path $dbDirPath "registry.db")) {
   $cfgStatus = "sqlite backend (CLI setup)"
 } else {
@@ -714,7 +716,7 @@ if (Test-Path (Join-Path $dbDirPath "registry.db")) {
 }
 
 if ($WorkingTree -ne "") {
-  spannercg working-tree $WorkingTree | Out-Null
+  & $spannercgBin working-tree $WorkingTree | Out-Null
 }
 $wtState = "on"
 try {
